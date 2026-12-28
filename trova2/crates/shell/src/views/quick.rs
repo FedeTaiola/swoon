@@ -540,7 +540,7 @@ fn computer(ui: &mut Ui, mut r: Rect, q: Quick) {
             };
             format!("{}%, {how}", b.percent)
         });
-        return head(ui, r, g::BATTERY[10], &name, &format!("CPU {:.0}  RAM {:.0}", cpu * 100.0, ram * 100.0), false, go(q, Quick::Power));
+        return head(ui, r, if st.battery.is_some() { g::BATTERY[10] } else { g::CPU }, &name, &format!("CPU {:.0}  RAM {:.0}", cpu * 100.0, ram * 100.0), false, go(q, Quick::Power));
     }
     let mut a = r.cut_top(REST[4]);
     let arrow = a.cut_right(36.0);

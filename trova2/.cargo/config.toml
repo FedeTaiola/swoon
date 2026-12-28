@@ -1,0 +1,3 @@
+# Le librerie di Visual C++ dentro il programma: su un PC nuovo non ci sono, e senza non parte.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

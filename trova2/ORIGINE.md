@@ -14,8 +14,13 @@ Licenza GPL-3.0 (`LICENSE`), come Trova; i moduli `motion`, `shapes` e `compose`
 - **Aggiornamenti di smooth tolti:** metterebbero smooth al posto di Trova (`App::look_for_update`).
 - **Colori:** la tavolozza di Trova al posto di quella presa dallo sfondo (`TAVOLOZZA.md`, `shapes/src/tavolozza.rs`).
 - **Icona di Start:** logo originale di Windows in quattro vetri animati (`pane` in `shell/src/ui.rs`, `turn` e `greet` in `shell/src/surface.rs`).
-- **Nome:** Swoon dal 28/12/2026 (`core::APP`, `swoon.exe`, testi in tutte le lingue, classi delle finestre). I moduli restano `smooth-*` e la variabile `SMOOTH_HOME`, per confrontare il codice con l'originale. L'icona è nostra: `crates/shell/res/swoon.svg`. `core/src/release.rs` parla del repo di smooth ma non viene usato.
-- **Pannelli:** il sinistro nasce dagli strumenti, il destro dall'orologio, Start sopra il suo pulsante: `shell/src/overlay.rs`.
+- **Nome:** Swoon dal 28/12/2026 (`core::APP`, `swoon.exe`, testi in tutte le lingue, classi delle finestre). I moduli restano `smooth-*` e la variabile `SMOOTH_HOME`, per confrontare il codice con l'originale. L'icona è nostra: `crates/shell/res/swoon.svg`. `core/src/release.rs` ora indica il nostro repo, ma il controllo degli aggiornamenti resta spento.
+- **Pannelli:** il sinistro nasce dagli strumenti, il destro dall'orologio, Start al centro dello schermo: `shell/src/overlay.rs`.
+- **Ombra del vetro:** una sola, leggera (`compose/src/glass.rs`).
+- **Ogni schermo:** isole larghe al massimo 358, colonne dei pannelli alte al massimo 766, scala ridotta sotto 820×640 (`shell/src/layout.rs`, `views/trova.rs`).
+- **Altri PC:** Poppins e le librerie di Visual C++ sono dentro il programma (`compose/res`, `.cargo/config.toml`).
+- **Installazione:** un doppio clic installa; avvio con un'attività pianificata più la chiave Run (`shell/src/install.rs`, `--startup`).
+- **Tasto Windows:** l'aggancio si rinnova ogni minuto (`keys::renew`); se si apre lo Start di Windows, si apre il nostro (`instead_of_start`).
 
 ## Comandi (da `trova2/`)
 | Comando | Cosa fa |

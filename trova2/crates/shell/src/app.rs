@@ -570,6 +570,7 @@ impl App {
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::Minute => {
+                keys::renew();
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
@@ -817,6 +818,7 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                keys::renew();
                 self.dirty |= topic::CLOCK;
             }
             Ev::Power => {
@@ -1076,6 +1078,7 @@ impl App {
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
+                self.instead_of_start();
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
@@ -1413,6 +1416,20 @@ impl App {
             wins::hide_bubble(self.bubble.0);
             self.volume_shown();
         }
+    }
+    /// The Start menu of Windows has opened although the key is ours: a program of the administrator was in front, which
+    /// keeps its keys to itself, or the hook was lost. Ours takes its place.
+    fn instead_of_start(&mut self) {
+        let g = &self.st.cfg.general;
+        if self.run.trial || self.run.hands_off || self.game || !g.win_key || !g.replace_taskbar || !wins::start_menu(wins::foreground()) {
+            return;
+        }
+        keys::renew();
+        // Afterwards the keyboard goes to the window from before, not back to that menu.
+        let open = |h: &isize| self.st.wins.iter().any(|w| w.hwnd == *h);
+        let before = Some(self.st.active).filter(open).or_else(|| self.st.wins.iter().find(|w| !w.minimized).map(|w| w.hwnd));
+        self.open(What::Start, Some(self.here()), None);
+        self.before = before.unwrap_or(0);
     }
     fn take_keys(&self) {
         let g = &self.st.cfg.general;

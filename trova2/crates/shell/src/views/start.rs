@@ -67,7 +67,7 @@ pub fn draw(ui: &mut Ui) {
     let state = if st.dialog != 0 && !searching(st) {
         due("Scegli una cartella: Salva/Apri ci va", "Choose a folder: Save/Open goes there").to_string()
     } else if f.silent && searching(st) {
-        due("Everything non risponde", "Everything does not answer").into()
+        due("indice di Windows", "Windows index").into()
     } else if searching(st) && f.total > 0 {
         format!("{} file", f.total)
     } else {

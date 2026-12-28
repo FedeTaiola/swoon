@@ -12,10 +12,11 @@ pub const AIR: f32 = 8.0;
 pub const CARD: f32 = 16.0;
 pub const WHITE: Color = Color::WHITE;
 
-/// A column as high as the screen.
+/// A column as high as the screen, up to the height where its cards have the shape they were drawn with.
 pub fn column(ctx: Ctx) -> (f32, f32) {
-    (W, ctx.h - 24.0)
+    (W, (ctx.h - 24.0).min(TALLEST))
 }
+const TALLEST: f32 = 766.0;
 
 /// Texts that only Trova has, in Italian and for everybody else in English.
 /// shortcut: two languages, add them to `core/src/lang` when somebody needs a third.

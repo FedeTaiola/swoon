@@ -20,8 +20,9 @@ pub fn plate(st: &State, ctx: Ctx) -> Rect {
     rect(-1.0, y, ctx.w + 2.0, STRIP + PLATE_CORNER + 1.0)
 }
 pub const PLATE_CORNER: f32 = 8.0;
-/// The part of the screen a card takes at most to be like the others.
-const WIDEST: f32 = 0.28;
+/// The part of the screen a card takes at most to be like the others, and how wide it gets at most on a big one:
+/// past that it is only emptiness between two signs.
+const WIDEST: (f32, f32) = (0.28, 358.0);
 
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
@@ -50,9 +51,13 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     // The three cards are of one size: that of the fullest. With very many apps only theirs goes on growing.
     let card = |k: Island| matches!(k, Island::Status | Island::Apps) || k == Island::Pill && st.pill() == Pill::Idle;
-    let widest = items.iter().filter(|i| card(i.kind)).map(|i| i.w).fold(0.0, f32::max).min(ctx.w * WIDEST);
+    let widest = items.iter().filter(|i| card(i.kind)).map(|i| i.w).fold(0.0, f32::max).min(ctx.w * WIDEST.0).min(WIDEST.1);
     if ctx.w >= 1000.0 {
-        items.iter_mut().filter(|i| card(i.kind)).for_each(|i| i.w = i.w.max(widest));
+        // Only as far as there is room: with many apps open the clock would end up on top of them.
+        let spare = (ctx.w - MARGIN * 2.0 - items.iter().map(|i| i.w + GAP).sum::<f32>() + GAP).max(0.0);
+        let wish: f32 = items.iter().filter(|i| card(i.kind)).map(|i| (widest - i.w).max(0.0)).sum();
+        let part = if wish > spare { spare / wish } else { 1.0 };
+        items.iter_mut().filter(|i| card(i.kind)).for_each(|i| i.w += (widest - i.w).max(0.0) * part);
     }
     // Three groups: what comes before the apps stands at the left edge, what comes after at the right one, the apps in the middle of the screen.
     let at = items.iter().position(|i| i.kind == Island::Apps).unwrap_or(0);
@@ -93,6 +98,13 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     };
     placed.into_iter().map(place).collect()
 }
+
+/// The scale of the interface on a screen of `w`×`h` pixels: what Windows says, but never so big that Start or the
+/// columns would not fit.
+pub fn scale(wanted: f32, w: i32, h: i32) -> f32 {
+    wanted.min(w as f32 / LEAST.0).min(h as f32 / LEAST.1).max(0.5)
+}
+const LEAST: (f32, f32) = (820.0, 640.0);
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
@@ -179,6 +191,33 @@ mod tests {
                     assert!(r.x >= 0.0 && r.right() <= w && r.y >= 0.0 && r.bottom() <= h, "{i:?} {r:?} on {w}x{h}");
                 }
             }
+        }
+    }
+    #[test]
+    fn cards_keep_their_measure_and_never_overlap() {
+        let sh = shared();
+        for (w, h) in [(820.0, 640.0), (1093.0, 614.0), (1280.0, 720.0), (1366.0, 768.0), (1920.0, 1080.0), (2560.0, 1440.0), (3440.0, 1440.0), (3840.0, 2160.0)] {
+            for (n, laptop) in [0, 1, 5, 9, 14, 20, 40].into_iter().flat_map(|n| [(n, true), (n, false)]) {
+                let (mut ctx, mut st) = screen(w, h);
+                st.battery = laptop.then_some(smooth_platform::power::Battery { percent: 100, charging: false, plugged: false, saver: false, minutes: None });
+                st.tasks = (0..n).map(|i| smooth_core::tasks::Task { id: format!("{i}"), windows: vec![i], pinned: true }).collect();
+                let v = islands(&st, &sh, &mut ctx, None);
+                for p in v.windows(2) {
+                    assert!(p[0].1.right() + GAP <= p[1].1.x + 0.5, "{n} apps on {w}: {p:?}");
+                }
+                assert!(v[0].1.x >= MARGIN && v[2].1.right() <= w - MARGIN + 0.5, "{n} apps on {w}");
+                assert!(v[0].1.w <= WIDEST.1 && v[2].1.w <= WIDEST.1, "{n} apps on {w}");
+            }
+        }
+    }
+    #[test]
+    fn small_screens_get_a_smaller_scale() {
+        assert_eq!(scale(1.5, 1920, 1080), 1.5);
+        assert_eq!(scale(1.0, 1920, 1080), 1.0);
+        assert_eq!(scale(1.0, 1024, 768), 1.0);
+        for (s, w, h) in [(1.5, 1366, 768), (2.0, 1920, 1080), (1.5, 1080, 1920), (1.95, 1920, 1080)] {
+            let k = scale(s, w, h);
+            assert!(k < s && w as f32 / k >= 819.9 && h as f32 / k >= 639.9);
         }
     }
     #[test]

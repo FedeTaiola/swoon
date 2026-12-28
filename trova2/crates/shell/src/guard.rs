@@ -42,7 +42,7 @@ pub fn watch(pid: u32) {
         (code, util::now() - started)
     };
     // The next copy may be there already. It looks after the taskbar itself.
-    if !running() {
+    if !there() {
         taskbar::restore();
     }
     let second = Duration::from_secs(1);
@@ -59,7 +59,7 @@ pub fn watch(pid: u32) {
     // Explorer itself may be down, or just starting. Wait until there is a taskbar to give back,
     // unless another copy has taken over.
     for _ in 0..600 {
-        if !taskbar::hidden() || running() {
+        if !taskbar::hidden() || there() {
             break;
         }
         std::thread::sleep(second);
@@ -76,7 +76,8 @@ fn name() -> HSTRING {
     let id = util::data_dir().to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
     HSTRING::from(format!("Local\\SwoonShell-{id:016x}"))
 }
-fn running() -> bool {
+/// Whether a copy using this data folder is running.
+pub fn there() -> bool {
     unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name()).map(|m| CloseHandle(m)).is_ok() }
 }
 /// `true` when this is the only instance using this data folder.

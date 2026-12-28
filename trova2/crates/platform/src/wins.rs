@@ -451,6 +451,14 @@ fn is_shell_overlay(class: &str, exe: &str) -> bool {
         || name.eq_ignore_ascii_case("ShellExperienceHost")
 }
 
+fn is_start_menu(class: &str, exe: &str) -> bool {
+    class == "Windows.UI.Core.CoreWindow" && ["StartMenuExperienceHost", "SearchHost"].iter().any(|n| file_stem(exe).eq_ignore_ascii_case(n))
+}
+/// Whether `h` is the Start menu of Windows, or the search that belongs to it.
+pub fn start_menu(h: isize) -> bool {
+    h != 0 && is_start_menu(&class(hwnd(h)), &process_path(pid(hwnd(h))).unwrap_or_default())
+}
+
 /// Whether `h` belongs to a native Windows shell overlay (Start menu, Search, Task View, etc.).
 pub fn shell_overlay(h: isize) -> bool {
     if h == 0 {
@@ -718,6 +726,14 @@ mod tests {
         assert!(overlay_style(WS_EX_NOACTIVATE));
         assert!(!overlay_style(WS_EX_TOOLWINDOW));
         assert!(!overlay_style(WS_EX_TOPMOST));
+    }
+    #[test]
+    fn only_the_start_menu_is_the_start_menu() {
+        let core = "Windows.UI.Core.CoreWindow";
+        assert!(is_start_menu(core, r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"));
+        assert!(is_start_menu(core, r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe"));
+        assert!(!is_start_menu(core, r"C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\ShellExperienceHost.exe"));
+        assert!(!is_start_menu("CabinetWClass", r"C:\Windows\explorer.exe"));
     }
     #[test]
     fn shell_overlay_identifies_windows_start_and_excludes_desktop_and_apps() {

@@ -32,7 +32,7 @@ Per Windows 11, in italiano. Non sostituisce Windows: ci si appoggia sopra, e un
 Servono Windows 11 su un PC Intel o AMD e circa cinque minuti; altri cinque se vuoi la barra.
 
 1. Scarica lo ZIP del progetto ed **estrailo** in una cartella che non sposterai (per esempio `Documenti\Trova`).
-2. Doppio clic su **`INSTALLA.cmd`**. Se Windows avvisa che l'autore è sconosciuto: *Ulteriori informazioni* → *Esegui comunque*. Gli script sono leggibili: puoi aprirli prima con Blocco note.
+2. Doppio clic su **`codice\INSTALLA.cmd`** (quello fuori dalla cartella installa Swoon, la versione nuova). Se Windows avvisa che l'autore è sconosciuto: *Ulteriori informazioni* → *Esegui comunque*. Gli script sono leggibili: puoi aprirli prima con Blocco note.
 3. Rispondi alle domande: nome, foto (facoltativa), se vuoi anche la barra.
 4. Premi il tasto Windows.
 
@@ -49,7 +49,7 @@ L'installazione guidata controlla il PC e, con il tuo sì, scarica quello che ma
 
 ### Personalizzare
 
-Apri `%APPDATA%\Trova\personale.json` con Blocco note e salva. Per vedere le modifiche rilancia `INSTALLA.cmd`, oppure esci e rientra in Windows.
+Apri `%APPDATA%\Trova\personale.json` con Blocco note e salva. Per vedere le modifiche rilancia `codice\INSTALLA.cmd`, oppure esci e rientra in Windows.
 
 | Voce | Cosa scrivere |
 |---|---|
@@ -69,7 +69,7 @@ Il progetto è pensato anche per questo. Apri la cartella con Claude Code, Codex
 
 ## Se qualcosa va storto
 
-**Doppio clic su `EMERGENZA - torna a Windows normale.cmd`.** Tornano la barra e il tasto Windows originali, senza cancellare niente. Se la barra è sparita: Ctrl+Maiusc+Esc → *Esegui nuova attività* → *Sfoglia* → quel file. Per riaccendere: di nuovo `INSTALLA.cmd`.
+**Doppio clic su `EMERGENZA - torna a Windows normale.cmd`.** Tornano la barra e il tasto Windows originali, senza cancellare niente. Se la barra è sparita: Ctrl+Maiusc+Esc → *Esegui nuova attività* → *Sfoglia* → quel file. Per riaccendere: di nuovo `codice\INSTALLA.cmd`.
 
 Con la barra si installa anche un *guardiano*: se Esplora risorse cade due volte in dieci minuti, spegne da solo le modifiche alla barra. Scrive cosa è successo in `C:\Program Files\Trova\diario.log`. La barra dipende da parti interne di Windows, quindi un aggiornamento di Windows può romperla.
 

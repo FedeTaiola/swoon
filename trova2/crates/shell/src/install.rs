@@ -20,6 +20,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 type Done = windows::core::Result<()>;
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// The same as a task: Windows starts what is in `Run` one after the other, and a taskbar that comes minutes after the desktop is none.
+const TASK: &str = "Swoon";
+/// How Windows starts it: only if that is still wanted, and without opening anything.
+pub const STARTUP: &str = "--startup";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Swoon";
@@ -36,12 +40,63 @@ pub fn autostart() -> bool {
     !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
 }
 pub fn set_autostart(on: bool) -> Done {
+    start_with_windows(on, &exe())
+}
+/// `Run` is what counts, also for Task Manager; without the task it only takes longer.
+fn start_with_windows(on: bool, exe: &Path) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+    let tasks = |args: &[&str]| Command::new("schtasks.exe").args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).status();
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        let file = std::env::temp_dir().join(format!("swoon-{}.xml", std::process::id()));
+        if std::fs::write(&file, utf16(&task(exe))).is_ok() {
+            let _ = tasks(&["/create", "/f", "/tn", TASK, "/xml", &file.to_string_lossy()]);
+            let _ = std::fs::remove_file(&file);
+        }
+        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\" {STARTUP}", exe.display()))
     } else {
+        let _ = tasks(&["/delete", "/f", "/tn", TASK]);
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
         Ok(())
+    }
+}
+
+/// Files of tasks are read as UTF-16; anything else loses the accents of a name.
+fn utf16(s: &str) -> Vec<u8> {
+    std::iter::once(0xfeff).chain(s.encode_utf16()).flat_map(u16::to_le_bytes).collect()
+}
+fn task(exe: &Path) -> String {
+    let plain = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let var = |k: &str| std::env::var(k).unwrap_or_default();
+    // Without a time limit and also on battery, neither of which is what Windows would choose.
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers><LogonTrigger><UserId>{user}</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>5</Priority>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>{exe}</Command><Arguments>{STARTUP}</Arguments></Exec></Actions>
+</Task>"#,
+        user = plain(&format!("{}\\{}", var("USERDOMAIN"), var("USERNAME"))),
+        exe = plain(&exe.to_string_lossy()),
+    )
+}
+
+/// Opened by a double click where it was downloaded: not among the programs yet, or in another version.
+pub fn wanted() -> bool {
+    let known = util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion");
+    std::env::var_os("SMOOTH_HOME").is_none() && exe() != home().join("swoon.exe") && (known.as_deref() != Some(env!("CARGO_PKG_VERSION")) || !home().join("swoon.exe").exists())
+}
+/// Two programs that both answer to the Windows key get in each other's way: the first Trova goes and does not start by itself any more.
+fn retire_trova() {
+    if util::reg_text(HKEY_CURRENT_USER, RUN, "Trova").is_some_and(|p| p.contains(r"\Programs\Trova\Trova.exe")) {
+        let _ = util::reg_set_bytes(HKEY_CURRENT_USER, APPROVED, "Trova", &[3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let _ = Command::new("taskkill.exe").args(["/f", "/im", "Trova.exe"]).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).status();
     }
 }
 
@@ -93,11 +148,10 @@ pub fn install() -> Done {
     for (k, v) in [("EstimatedSize", size), ("NoModify", 1), ("NoRepair", 1)] {
         util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, k, v)?;
     }
+    // A taskbar is there after signing in. Who does not want that says so in the settings or in Task Manager.
+    start_with_windows(true, &to)?;
+    retire_trova();
     if from != to {
-        // From now on Windows starts the installed copy, not the downloaded one.
-        if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
-            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
-        }
         Command::new(&to).spawn().map_err(wrong)?;
     }
     Ok(())
@@ -297,8 +351,15 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::copy;
+    use super::{copy, task, utf16};
     use std::path::Path;
+
+    #[test]
+    fn a_task_survives_odd_names() {
+        let t = task(Path::new(r"C:\Users\Nicolò & C\swoon.exe"));
+        assert!(t.contains(r"<Command>C:\Users\Nicolò &amp; C\swoon.exe</Command>") && t.contains("<Arguments>--startup</Arguments>"));
+        assert_eq!(utf16("ò"), [0xff, 0xfe, 0xf2, 0]);
+    }
 
     #[test]
     fn knows_which_copy_a_status_line_runs() {

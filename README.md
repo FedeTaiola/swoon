@@ -8,7 +8,7 @@
 Swoon prende il posto della barra delle applicazioni, del menu Start e dei pannelli rapidi. È un programma solo, scritto in Rust e disegnato
 dallo stesso compositore che usa Windows. Niente browser nascosto, nessun account.
 
-> **Stato: in prova.** Gira tutti i giorni su un PC solo. `swoon --try` la accende accanto alla barra di Windows
+> **Stato: in prova.** Gira tutti i giorni su un portatile; su altri PC è appena stata corretta (0.7.0). `swoon --try` la accende accanto alla barra di Windows
 > senza cambiare niente.
 
 *Swoon is a Windows 11 shell: a glass taskbar, a Start menu with its own search, and two side panels. It is based on
@@ -64,17 +64,26 @@ luce ci sono otto comandi rapidi e il tema chiaro o scuro.
 
 ## Averla
 
-Non c'è ancora una versione da scaricare: si compila. Servono Windows 11 x64, [Rust](https://rustup.rs) e gli strumenti C++ di Visual Studio.
+Serve Windows 11 x64. Non serve essere amministratore.
+
+1. Scarica [`swoon.exe`](https://github.com/FedeTaiola/swoon/releases/latest/download/swoon.exe).
+2. Doppio clic. Si copia fra i tuoi programmi, si accende e da lì in poi parte da sola con Windows.
+
+Il programma non è firmato: Windows può avvisarti («Ulteriori informazioni», poi «Esegui comunque»). Se è acceso *Controllo intelligente
+delle app*, Windows può bloccarla del tutto. Chi ha scaricato tutta la cartella può fare doppio clic su `INSTALLA.cmd`, che fa le stesse cose.
+
+**Una versione nuova** si installa allo stesso modo, sopra quella vecchia: non si aggiorna da sola.
+**Per toglierla:** Impostazioni di Windows, *App installate*, Swoon. **Per spegnerla subito:** `EMERGENZA - torna a Windows normale.cmd`.
+L'avvio automatico si spegne dalle impostazioni di Swoon o da Gestione attività. Impostazioni e appunti stanno in `%LOCALAPPDATA%\Swoon`.
+
+**Per compilarla** servono [Rust](https://rustup.rs) e gli strumenti C++ di Visual Studio:
 
 ```
 cd trova2
 cargo build --release
 target\release\swoon.exe --try        accanto alla barra di Windows, senza prendere tasti
-target\release\swoon.exe              quella vera
-target\release\swoon.exe --install    la copia fra i tuoi programmi, con un collegamento
+target\release\swoon.exe --install    la installa
 ```
-
-`--quit` la chiude; `--uninstall`, o *App installate* in Windows, la toglie. Impostazioni e appunti stanno in `%LOCALAPPDATA%\Swoon`.
 
 Con [Everything](https://www.voidtools.com) acceso la ricerca vede tutti i file; senza, usa l'indice di Windows.
 
@@ -89,8 +98,8 @@ Sul PC di Federico, un portatile con Windows 11 build 26300, dicembre 2026:
 
 | | |
 |---|---|
-| Il programma | un file da 4,7 MB |
-| Memoria | circa 27 MB appena accesa; fino a 58 MB misurati dopo l'uso |
+| Il programma | un file da 4,9 MB |
+| Memoria privata | 37 MB appena accesa, con la 0.7.0; fino a 58 MB misurati dopo l'uso con la versione di prima |
 | Processore da ferma | di solito 0,3–4 % di un core, con qualche picco ancora da capire |
 | La Trova di prima, per confronto | 366 MB |
 
@@ -110,8 +119,9 @@ spegnere e saltano quello che i gestori di password segnano come privato.
 
 ## Limiti
 
-- Provata su un PC solo, con un monitor.
-- Con una finestra da amministratore in primo piano il tasto Windows apre lo Start di Windows.
+- La 0.7.0 è provata dal vivo su un PC solo, con un monitor. Le altre misure di schermo sono controllate solo in immagine.
+- Con una finestra da amministratore in primo piano il tasto Windows arriva prima a Windows: Swoon se ne accorge e apre il suo Start al suo posto,
+  ma quello di Windows può vedersi per un attimo.
 - Desktop virtuali e <kbd>Win</kbd>+<kbd>Tab</kbd> restano di Windows.
 - Luce calda, rotazione e risparmio energetico usano parti di Windows non documentate: un aggiornamento può romperli.
 
@@ -142,6 +152,7 @@ nostro l'ha scritto Claude, l'agente AI di Anthropic, dentro Claude Code.
 ## Licenza
 
 [GNU GPL, versione 3](LICENSE): puoi usarla, modificarla e ridarla ad altri, con la stessa licenza e il codice aperto. `motion`, `shapes` e `compose`
-sono anche MIT o Apache 2.0. Dati del meteo di [Open-Meteo](https://open-meteo.com), CC BY 4.0. Carattere [Poppins](https://fonts.google.com/specimen/Poppins).
+sono anche MIT o Apache 2.0. Dati del meteo di [Open-Meteo](https://open-meteo.com), CC BY 4.0. Il carattere [Poppins](https://fonts.google.com/specimen/Poppins) è
+dentro il programma, con la [licenza OFL](trova2/crates/compose/res/Poppins-OFL.txt).
 
 Swoon non è collegata a smooth, Microsoft, Anthropic, Google o Spotify.

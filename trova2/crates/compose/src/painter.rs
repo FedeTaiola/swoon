@@ -43,6 +43,8 @@ pub struct Shared {
     family: RefCell<(HSTRING, HSTRING)>,
     /// The language of the texts. It decides which typeface stands in for signs that the chosen one does not have.
     locale: RefCell<HSTRING>,
+    /// Our own typeface, which hardly any computer has.
+    own: Option<IDWriteFontCollection>,
     round: ID2D1StrokeStyle,
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
@@ -54,6 +56,22 @@ pub struct Shared {
 /// The size of a line of text, by its text, size and weight.
 type Widths = HashMap<(String, u32, u16), (f32, f32)>;
 
+/// Poppins, inside the program: the interface was measured with it.
+const OWN: &str = "Poppins";
+fn own_fonts(dwrite: &IDWriteFactory) -> Result<IDWriteFontCollection> {
+    let files: [&'static [u8]; 2] = [include_bytes!("../res/Poppins-Regular.ttf"), include_bytes!("../res/Poppins-Bold.ttf")];
+    unsafe {
+        let f: IDWriteFactory5 = dwrite.cast()?;
+        let loader = f.CreateInMemoryFontFileLoader()?;
+        f.RegisterFontFileLoader(&loader)?;
+        let set = f.CreateFontSetBuilder()?;
+        for b in files {
+            set.AddFontFile(&loader.CreateInMemoryFontFileReference(&f, b.as_ptr() as _, b.len() as u32, None)?)?;
+        }
+        f.CreateFontCollectionFromFontSet(&set.CreateFontSet()?)?.cast()
+    }
+}
+
 impl Shared {
     pub(crate) fn new(factory: &ID2D1Factory1) -> Result<Self> {
         unsafe {
@@ -62,6 +80,7 @@ impl Shared {
             let tabular = dwrite.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
             Ok(Self {
+                own: own_fonts(&dwrite).inspect_err(|e| eprintln!("no typeface of our own: {e}")).ok(),
                 dwrite,
                 tabular,
                 widths: Default::default(),
@@ -93,6 +112,9 @@ impl Shared {
         }
     }
     pub fn has_family(&self, name: &str) -> bool {
+        if name == OWN && self.own.is_some() {
+            return true;
+        }
         unsafe {
             let mut c = None;
             let (mut i, mut ok) = (0, BOOL(0));
@@ -113,7 +135,8 @@ impl Shared {
             } else {
                 fam.0.clone()
             };
-            let f = self.dwrite.CreateTextFormat(&name, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &*self.locale.borrow())?;
+            let from = self.own.as_ref().filter(|_| name == OWN);
+            let f = self.dwrite.CreateTextFormat(&name, from, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &*self.locale.borrow())?;
             f.SetTextAlignment(match align {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
                 Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,

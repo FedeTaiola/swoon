@@ -292,6 +292,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let spare = f.extra / if st.battery.is_some() { 2.0 } else { 1.0 };
             f.gap(16.0 + spare);
             f.add(24.0, |ui, r| super::signs::volume(ui, r));
+            if st.battery.is_none() {
+                // In the place of the battery, or the card of a desktop computer would be half empty.
+                f.gap(7.0);
+                f.sized(&percent(if st.sound.muted { 0.0 } else { st.sound.volume }), "88%", 12.0, 400, c.text);
+            }
             if let Some(b) = &st.battery {
                 f.gap(16.0 + spare);
                 f.add(29.0, |ui, r| super::signs::battery(ui, r, b));

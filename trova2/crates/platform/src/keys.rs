@@ -404,17 +404,36 @@ pub fn start(post: Post<Key>) {
     crate::util::thread("keys", move || unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         STATE.set((Machine::default(), Some(post)));
-        let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0);
+        let mut h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0);
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let _ = tx.send(());
         let mut m = MSG::default();
-        while GetMessageW(&mut m, None, 0, 0).as_bool() {}
+        while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            if m.message == WM_APP {
+                // The new one first, so that no key slips through in between.
+                if let Ok(new) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) {
+                    if let Ok(old) = std::mem::replace(&mut h, Ok(new)) {
+                        let _ = UnhookWindowsHookEx(old);
+                    }
+                }
+            }
+        }
         if let Ok(h) = h {
             let _ = UnhookWindowsHookEx(h);
         }
         THREAD.store(0, Relaxed);
     });
     let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+}
+/// Windows takes the hook away without a word when the computer was once too busy to answer in time, and programs that
+/// came later hear the keys before us. So it is put in place anew from time to time.
+pub fn renew() {
+    let t = THREAD.load(Relaxed);
+    if t != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(t, WM_APP, WPARAM(0), LPARAM(0));
+        }
+    }
 }
 /// Remove the hook entirely.
 pub fn stop() {

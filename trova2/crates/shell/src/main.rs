@@ -31,7 +31,7 @@ use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
 
 const HELP: &str = "swoon [option]
-  (nothing)     start, or open the settings of the running copy
+  (nothing)     install and start, or open the settings of the running copy
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --quit        end the running copy
   --restore     bring the Windows taskbar back
@@ -59,7 +59,20 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
+        "" if install::wanted() => end(install::install()),
         "" | "--try" => run(first == "--try"),
+        install::STARTUP if install::autostart() => {
+            // At sign-in this may be faster than the desktop. What the taskbar is like can be asked only once it is there.
+            let since = Instant::now();
+            while taskbar::explorer_bars().is_empty() && since.elapsed() < Duration::from_secs(30) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            // Started twice, as a task and from the registry: the second one has nothing to do.
+            if !guard::there() {
+                run(false)
+            }
+        }
+        install::STARTUP => {}
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
