@@ -1,0 +1,7 @@
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+
+# Appunti di lavoro dell'autore: restano nel repo, non entrano nello ZIP da dare ad altri (git archive e «Download ZIP» di GitHub)
+/contesto export-ignore
+/docs/prototipi export-ignore
+/docs/riferimenti export-ignore

@@ -1,0 +1,127 @@
+//! How much of Claude has been used: the command `claude -p /usage` tells, and it uses nothing up. It takes
+//! some seconds, so it is only asked when Start opens; until then the last answer shows.
+use smooth_core::date::Date;
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Use {
+    /// Percent used, and when it starts again in local seconds.
+    pub hours: Option<(u32, Option<i64>)>,
+    pub week: Option<(u32, Option<i64>)>,
+    /// Seconds since 1970, UTC.
+    pub read: i64,
+}
+
+fn file() -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join(r"Programs\Trova\claude.txt")
+}
+fn program() -> Option<PathBuf> {
+    let at = |var: &str, rest: &str| PathBuf::from(std::env::var_os(var).unwrap_or_default()).join(rest);
+    [at("APPDATA", r"npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe"), at("USERPROFILE", r".local\bin\claude.exe")].into_iter().find(|p| p.is_file())
+}
+pub fn there() -> bool {
+    program().is_some()
+}
+/// The last answer, however old.
+pub fn last() -> Option<Use> {
+    let f = file();
+    let at = f.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
+    // Its times have no year or day, so they count from when it was written.
+    let away = smooth_platform::util::local_now() - smooth_platform::util::now();
+    Some(Use { read: at, ..read(&std::fs::read_to_string(f).ok()?, at + away) }).filter(|u| u.hours.is_some() || u.week.is_some())
+}
+/// Blocks for some seconds.
+pub fn ask() -> Option<Use> {
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let mut c = Command::new(program()?)
+        .args(["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--setting-sources="])
+        .current_dir(file().parent().filter(|p| p.is_dir()).map(Into::into).unwrap_or_else(std::env::temp_dir))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(NO_WINDOW)
+        .spawn()
+        .ok()?;
+    let mut out = c.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut b = vec![];
+        std::io::Read::read_to_end(&mut out, &mut b).map(|_| b)
+    });
+    let until = Instant::now() + Duration::from_secs(40);
+    while c.try_wait().ok()?.is_none() {
+        if Instant::now() > until {
+            let _ = c.kill();
+            let _ = c.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let v: serde_json::Value = serde_json::from_slice(&reader.join().ok()?.ok()?).ok()?;
+    let text = v["result"].as_str()?;
+    let u = Use { read: smooth_platform::util::now(), ..read(text, smooth_platform::util::local_now()) };
+    if u.hours.is_none() && u.week.is_none() {
+        return None;
+    }
+    let _ = smooth_core::store::write_atomic(&file(), text.as_bytes());
+    Some(u)
+}
+/// `Current session: 12% used · resets 9:40pm (Europe/Rome)`
+fn read(text: &str, now: i64) -> Use {
+    let find = |what: &str| {
+        let line = text.lines().find_map(|l| l.split_once(what).map(|x| x.1))?;
+        let (used, rest) = line.split_once("% used")?;
+        let end = rest.split_once("resets ").and_then(|r| when(r.1.split('(').next()?.trim(), now));
+        Some((used.trim().parse().ok()?, end))
+    };
+    Use { hours: find("Current session:"), week: find("Current week (all models):"), read: 0 }
+}
+/// `Dec 23, 9:40pm`, `Dec 30, 1pm` or `9:40pm`: the first time that comes after now.
+fn when(t: &str, now: i64) -> Option<i64> {
+    let (day, time) = t.rsplit_once(", ").map_or((None, t), |(d, t)| (Some(d), t));
+    let (clock, late) = time.strip_suffix("am").map(|c| (c, 0)).or_else(|| time.strip_suffix("pm").map(|c| (c, 12)))?;
+    let (h, m) = clock.split_once(':').unwrap_or((clock, "0"));
+    let at = (h.parse::<i64>().ok()? % 12 + late) * 60 + m.parse::<i64>().ok()?;
+    let today = Date::of(now);
+    let Some(day) = day else {
+        let t = today.at(at);
+        return Some(if t < now { t + 86400 } else { t });
+    };
+    let (month, d) = day.split_once(' ')?;
+    let m = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].iter().position(|x| *x == month)? as u8 + 1;
+    let of = |y: i32| Date::new(y, m, d.parse().unwrap_or(1)).at(at);
+    let t = of(today.y);
+    Some(if t < now - 183 * 86400 { of(today.y + 1) } else { t })
+}
+/// The next day it is paid, from any earlier one. shortcut: paid by the month; by the year needs the length too.
+pub fn renewal(first: Date, today: Date) -> Date {
+    let n = (today.y - first.y) * 12 + today.m as i32 - first.m as i32;
+    let d = first.add_months(n);
+    if d < today {
+        first.add_months(n + 1)
+    } else {
+        d
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reads_what_the_command_says() {
+        let now = Date::new(2026, 12, 28).at(15 * 60);
+        let u = read("Current session: 12% used · resets 9:40pm (Europe/Rome)\nCurrent week (all models): 34% used · resets Jan 2, 1pm (Europe/Rome)\n", now);
+        assert_eq!(u.hours, Some((12, Some(Date::new(2026, 12, 28).at(21 * 60 + 40)))));
+        assert_eq!(u.week, Some((34, Some(Date::new(2027, 1, 2).at(13 * 60)))));
+        assert_eq!(read("Current session: 0% used", now).hours, Some((0, None)));
+        assert_eq!(read("nothing", now), Use::default());
+    }
+    #[test]
+    fn paid_once_a_month() {
+        let d = |m, d| Date::new(2026, m, d);
+        assert_eq!(renewal(d(3, 9), d(12, 9)), d(12, 9));
+        assert_eq!(renewal(d(3, 9), d(12, 10)), Date::new(2027, 1, 9));
+    }
+}

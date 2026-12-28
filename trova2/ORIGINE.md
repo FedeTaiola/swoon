@@ -1,0 +1,25 @@
+# Da dove viene
+
+Questa cartella parte da [fursonek/smooth](https://github.com/fursonek/smooth) 0.6.0, commit `f8599a83c7216d11eca02cb884f4af203839281f`, copiata il 2026-12-28.
+Licenza GPL-3.0 (`LICENSE`), come Trova; i moduli `motion`, `shapes` e `compose` sono anche MIT/Apache-2.0. Il merito del motore e delle animazioni è del suo autore.
+
+## Cosa abbiamo cambiato
+- **Barra:** tre schede (strumenti a sinistra, app al centro dello schermo, orologio a destra) invece della fila di isole: `shell/src/layout.rs`, `shell/src/views/bar.rs`, ordine predefinito in `core/src/config.rs`.
+- **Icone della barra:** le nostre, in `shell/src/views/signs.rs`; `Painter::vector` disegna i tracciati scritti come nello XAML di Trova.
+- **Orologio:** quadrante, secondi, data, campanella. `bar.live = true` nella configurazione rimette musica, eventi e agenti al suo posto, come in smooth.
+- **Barra in un pezzo solo** quando una finestra la tocca: un vetro sotto le tre schede (`Overlay::lay`, `Glass::bare`, `layout::plate`).
+- **Start e ricerca:** `shell/src/views/start.rs`, `shell/src/search.rs`; punteggi, sigle, frasi e abitudini in `core/src/finder.rs`; Everything in `platform/src/everything.rs` (senza, risponde l'indice di Windows); salto in Salva/Apri in `platform/src/dialog.rs`.
+- **Pannello destro:** `shell/src/views/home.rs`; nome, foto, calendari e abitudini della prima Trova in `shell/src/personal.rs`.
+- **Pannello sinistro:** `shell/src/views/quick.rs`, mattoni comuni in `views/trova.rs`; `platform/src/{switches,behind,probe,place,secret}.rs`, `shell/src/{spotify,claude}.rs`.
+- **Aggiornamenti di smooth tolti:** metterebbero smooth al posto di Trova (`App::look_for_update`).
+- **Colori:** la tavolozza di Trova al posto di quella presa dallo sfondo (`TAVOLOZZA.md`, `shapes/src/tavolozza.rs`).
+- **Icona di Start:** logo originale di Windows in quattro vetri animati (`pane` in `shell/src/ui.rs`, `turn` e `greet` in `shell/src/surface.rs`).
+- **Nome:** Swoon dal 28/12/2026 (`core::APP`, `swoon.exe`, testi in tutte le lingue, classi delle finestre). I moduli restano `smooth-*` e la variabile `SMOOTH_HOME`, per confrontare il codice con l'originale. L'icona è nostra: `crates/shell/res/swoon.svg`. `core/src/release.rs` parla del repo di smooth ma non viene usato.
+- **Pannelli:** il sinistro nasce dagli strumenti, il destro dall'orologio, Start sopra il suo pulsante: `shell/src/overlay.rs`.
+
+## Comandi (da `trova2/`)
+| Comando | Cosa fa |
+|---|---|
+| `cargo build -p smooth-shell --profile fast` | il programma, in `target/fast/swoon.exe` |
+| `cargo test --workspace --profile fast` | le prove |
+| `target/fast/swoon.exe --render bar foto.png it light scale=1.5` | una foto della barra con dati finti, senza aprire finestre |

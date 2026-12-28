@@ -1,0 +1,26 @@
+{
+  "note": "Impostazioni rapide (Wi-Fi, volume) a sinistra, sopra i loro pulsanti. Mod ufficiale di m417z.",
+  "id": "shell-flyout-positions",
+  "versione": "1.4",
+  "include": "explorer.exe|ShellExperienceHost.exe|ShellHost.exe|StartMenuExperienceHost.exe",
+  "impostazioni": {
+    "notificationCenter.horizontalAlignment": "windowsDefault",
+    "notificationCenter.horizontalShift": 0,
+    "actionCenter.horizontalAlignment": "left",
+    "actionCenter.horizontalShift": 0,
+    "startMenu.horizontalAlignment": "windowsDefault",
+    "startMenu.horizontalShift": 0,
+    "startMenu.verticalAlignment": "windowsDefault",
+    "startMenu.verticalShift": 0,
+    "searchMenu.horizontalAlignment": "same",
+    "searchMenu.horizontalShift": 0,
+    "searchMenu.verticalAlignment": "same",
+    "searchMenu.verticalShift": 0,
+    "newSearchExperience.horizontalAlignment": "windowsDefault",
+    "newSearchExperience.horizontalShift": 0,
+    "newSearchExperience.verticalAlignment": "windowsDefault",
+    "newSearchExperience.verticalShift": 0
+  },
+  "costanti": [],
+  "stili": []
+}

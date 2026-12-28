@@ -1,0 +1,214 @@
+{
+  "note": "Tema DockLike (commit e151b1fc22) nella nostra copia della mod, che aggiunge la variabile Piena (0 = desktop, 1 = finestra fino alla barra). theme resta vuoto: quello del menu manda in crash explorer.exe su Windows 26300 (segnalazione 8878).",
+  "id": "local@barra-docklike",
+  "versione": "1.11.2",
+  "include": "explorer.exe",
+  "impostazioni": {
+    "theme": "",
+    "clickThroughTaskbar": 0,
+    "xamlDiagnosticsHandling": "alert"
+  },
+  "costanti": [
+    "// The dock's distance from the taskbar's top and bottom edges, see the floating taskbar tweak.",
+    "DockTopGap=0",
+    "DockBottomGap=0",
+    "DockBackground=<AcrylicBrush TintColor=\"{ThemeResource SystemChromeAltHighColor}\" TintOpacity=\"0.8\" FallbackColor=\"{ThemeResource SystemChromeLowColor}\" />",
+    "// Builds where the tray is an item of the taskbar frame, with a horizontal taskbar. The frame stays at the taskbar's left edge and the repeater at the frame's top left corner there, since Explorer places the tray, its flyouts and the jump lists as if the repeater started there.",
+    "TrayInFrame=(TrayInFrameWidth==``?0:taskbarDock!=`vertical`)",
+    "// Where TrayInFrame is set, the distance of the dock (the buttons and 6 on each side) from the screen's left edge. It is computed from the repeater's content width, which the item margins don't change. Widths measured inside the frame would feed back through pixel rounding and never settle.",
+    "DockOffset=(DockNativeAlignment==`Left`?0:max(min((DockContainerWidth-DockRepeaterWidth-12+TrayInFrameWidth)/2,DockContainerWidth-DockRepeaterWidth-12),0))",
+    "// The space between the dock and the tray, which stays at the screen edge.",
+    "TrayGap=max(DockNativeAlignment==`Left`?DockContainerWidth-DockRepeaterWidth-12:(DockContainerWidth-DockRepeaterWidth-12-TrayInFrameWidth)/2,0)",
+    "// Gli strumenti vanno al bordo sinistro dello schermo, l'orologio resta a destra.",
+    "Sinistra=(4-DockContainerWidth+TrayInFrameWidth)",
+    "// Le icone che vanno e vengono (posizione, microfono, lingua) stanno accanto all'orologio: a sinistra spostavano i pulsanti sotto il mouse.",
+    "Avvisi=((AvvisiA==``?0:AvvisiA)+(AvvisiB==``?0:AvvisiB))",
+    "// Con la barra piena le isole perdono il loro sfondo: resta un pezzo unico.",
+    "SfondoIsola={{Piena>0.9?`<SolidColorBrush Color=\"Transparent\" />`:`$DockBackground`}}"
+  ],
+  "stili": [
+    [
+      "Taskbar.TaskbarFrame > Grid#RootGrid@DockingStates",
+      "Tag=horizontal",
+      "Tag@DockedLeft=vertical",
+      "Tag@DockedRight=vertical",
+      "Tag=>taskbarDock"
+    ],
+    [
+      "Taskbar.TaskbarFrame",
+      "Width={{taskbarDock==`vertical`?skip():`Auto`}}",
+      "HorizontalAlignment={{taskbarDock==`vertical`?skip():$TrayInFrame?`Left`:DockNativeAlignment==`Left`?`Left`:`Center`}}",
+      "Margin={{taskbarDock==`vertical`?skip():$TrayInFrame?0:DockNativeAlignment==`Left`?0:250}},0,{{$TrayInFrame?0:250}},0",
+      "MinWidth={{$TrayInFrame?max($DockOffset+DockRepeaterWidth-TrayInFrameWidth+12,DockRepeaterWidth+6):skip()}}",
+      "// Makes room for the dock background, since the item offset below and the 6 before the tray aren't part of the repeater's width.",
+      "ActualWidth=>DockFrameWidth",
+      "Transitions:=<TransitionCollection><RepositionThemeTransition IsStaggeringEnabled=\"False\"/></TransitionCollection>",
+      "// Moves the buttons together with the dock when its width changes. Explorer's slide animation would leave them outside of the resized dock for a moment."
+    ],
+    [
+      ":root > ScrollViewer > ScrollContentPresenter > Border",
+      "ActualWidth=>DockContainerWidth"
+    ],
+    [
+      "Taskbar.AugmentedEntryPointButton#AugmentedEntryPointButton",
+      "Margin={{DockNativeAlignment==`Left`?-DockWidgetsWidth:$TrayInFrame?6+$DockOffset:skip()}},{{$TrayInFrame?$DockTopGap:0}},{{DockNativeAlignment==`Left`?0:$TrayInFrame?-(6+$DockOffset):skip()}},{{$TrayInFrame?$DockBottomGap:0}}",
+      "RenderTransform:=<TranslateTransform X=\"{{DockNativeAlignment==`Left`?DockContainerWidth-DockFrameWidth:skip()}}\" />"
+    ],
+    [
+      "Taskbar.AugmentedEntryPointButton#AugmentedEntryPointButton > Taskbar.TaskListButtonPanel#ExperienceToggleButtonRootPanel",
+      "ActualWidth=>DockWidgetsWidth",
+      "Margin={{DockNativeAlignment==`Left`?`0,4,0,4`:0}}",
+      "Padding={{DockNativeAlignment==`Left`?`6,0,2,0`:skip()}}",
+      "Background:={{DockNativeAlignment==`Left`?`$DockBackground`:skip()}}",
+      "CornerRadius={{DockNativeAlignment==`Left`?8:skip()}}"
+    ],
+    [
+      "Taskbar.ExperienceToggleButton#LaunchListButton[AutomationProperties.AutomationId=StartButton] > Taskbar.TaskListButtonPanel#ExperienceToggleButtonRootPanel",
+      "Width=>DockStartWidth",
+      "Tag={{taskbarDock==`vertical`?`Center`:DockStartWidth==``?`Center`:DockStartInnerWidth==``?`Center`:DockStartInnerWidth<=0?`Center`:DockStartWidth-DockStartInnerWidth>8?`Left`:`Center`}}",
+      "Tag=>DockNativeAlignment"
+    ],
+    [
+      "Taskbar.ExperienceToggleButton#LaunchListButton[AutomationProperties.AutomationId=StartButton] > Taskbar.TaskListButtonPanel#ExperienceToggleButtonRootPanel > Grid > Border#BackgroundElement, Taskbar.ExperienceToggleButton#LaunchListButton[AutomationProperties.AutomationId=StartButton] > Taskbar.TaskListButtonPanel#ExperienceToggleButtonRootPanel > Border#BackgroundElement",
+      "ActualWidth=>DockStartInnerWidth"
+    ],
+    [
+      "Taskbar.TaskbarFrame > Grid#RootGrid",
+      "Padding={{$TrayInFrame?0:`6,0,6,0`}}",
+      "Margin={{$TrayInFrame?0:`0,$DockTopGap,0,$DockBottomGap`}}",
+      "// Where TrayInFrame is set, the dock background and the items take the gaps, which keeps the repeater at the top of the frame."
+    ],
+    [
+      "Taskbar.TaskbarFrame > Grid#RootGrid > Microsoft.UI.Xaml.Controls.ItemsRepeater#TaskbarFrameRepeater",
+      "Margin={{$TrayInFrame?0:skip()}},0,0,0",
+      "HorizontalAlignment={{$TrayInFrame?`Left`:skip()}}",
+      "MaxWidth={{$TrayInFrame?DockContainerWidth-6:skip()}}",
+      "// Keeps room for the 6 before the tray, which isn't part of the repeater's width, so that the tray stays on the screen.",
+      "ActualWidth=>DockRepeaterWidth"
+    ],
+    [
+      "Microsoft.UI.Xaml.Controls.ItemsRepeater#TaskbarFrameRepeater > Taskbar.ExperienceToggleButton, Microsoft.UI.Xaml.Controls.ItemsRepeater#TaskbarFrameRepeater > Taskbar.TaskListButton, Microsoft.UI.Xaml.Controls.ItemsRepeater#TaskbarFrameRepeater > Taskbar.OverflowToggleButton",
+      "Margin={{$TrayInFrame?6+$DockOffset:skip()}},$DockTopGap,{{$TrayInFrame?-(6+$DockOffset):skip()}},$DockBottomGap",
+      "// Moves each item by the dock offset. The negative right margin keeps the item's width, and so the repeater's, independent of the offset."
+    ],
+    [
+      "Taskbar.TaskbarFrame > Grid#RootGrid > Taskbar.TaskbarBackground > Grid",
+      "Background:=$DockBackground",
+      "Margin={{$TrayInFrame?$DockOffset*(1-Piena):-6}},{{$TrayInFrame?$DockTopGap:0}},{{$TrayInFrame?max(TrayInFrameWidth-6-$DockOffset,0)*(1-Piena)-(DockContainerWidth-DockFrameWidth)*Piena:-6}},{{$TrayInFrame?$DockBottomGap:0}}",
+      "CornerRadius={{8*(1-Piena)}},{{8*(1-Piena)}},0,0",
+      "BorderBrush:=<SolidColorBrush Color=\"{ThemeResource SurfaceStrokeColorDefault}\" />"
+    ],
+    [
+      "Taskbar.TaskbarFrame > Grid#RootGrid > Taskbar.TaskbarBackground > Grid > Rectangle#BackgroundFill",
+      "Visibility=Collapsed",
+      "Tag=>Piena"
+    ],
+    [
+      "Rectangle#BackgroundStroke",
+      "Visibility=Collapsed"
+    ],
+    [
+      "Taskbar.TaskbarExtensionElement > ContentPresenter > SystemTray.SystemTrayFrame",
+      "ActualWidth=>TrayInFrameWidth",
+      "Margin={{taskbarDock==`vertical`?skip():6+$TrayGap}},0,{{taskbarDock==`vertical`?skip():-(6+$TrayGap)}},0",
+      "// Moves the tray to the screen edge. The negative right margin keeps the move out of the space the taskbar uses to decide what fits."
+    ],
+    [
+      "Taskbar.TaskbarExtensionElement",
+      "Margin={{$TrayInFrame?6+$DockOffset:skip()}},0,{{$TrayInFrame?-(6+$DockOffset):skip()}},0",
+      "// Moves the search and tray items by the dock offset like the other items, replacing the gap Explorer adds before the tray."
+    ],
+    [
+      "StackPanel#SystemTrayFrameGrid, Grid#SystemTrayFrameGrid",
+      "Background:=<SolidColorBrush Color=\"Transparent\" />",
+      "Margin=-4,-8,-4,-8",
+      "CornerRadius=0",
+      "// Con gli angoli tondi XAML ritaglia il contenuto, e gli strumenti spostati a sinistra spariscono.",
+      "BorderThickness=12,12,12,12",
+      "BackgroundSizing=InnerBorderEdge"
+    ],
+    [
+      "SystemTray.ChevronIconView",
+      "// Le app in background stanno in Trova (pannello sinistro). Mai Visibility=Collapsed: all'avvio Windows cerca il suo disegno (ChevronIconView::OnLoaded), non lo trova e explorer cade.",
+      "Width=0",
+      "MinWidth=0",
+      "Opacity=0",
+      "IsHitTestVisible=False",
+      "IsTabStop=False"
+    ],
+    [
+      "SystemTray.NotifyIconView#NotifyItemIcon",
+      "Padding=0"
+    ],
+    [
+      "SystemTray.OmniButton",
+      "Padding=0"
+    ],
+    [
+      "SystemTray.CopilotIcon",
+      "Padding=0"
+    ],
+    [
+      "SystemTray.OmniButton#NotificationCenterButton > Grid > ContentPresenter > ItemsPresenter > StackPanel > ContentPresenter > SystemTray.IconView#SystemTrayIcon > Grid",
+      "Padding=4,0,4,0"
+    ],
+    [
+      "SystemTray.IconView#SystemTrayIcon > Grid#ContainerGrid > ContentPresenter#ContentPresenter > Grid#ContentGrid > SystemTray.TextIconContent > Grid#ContainerGrid",
+      "Padding=0"
+    ],
+    [
+      "SystemTray.StackListView#IconStack > ItemsPresenter > StackPanel > ContentPresenter > SystemTray.IconView#SystemTrayIcon",
+      "Padding=0"
+    ],
+    [
+      "SystemTray.Stack#ShowDesktopStack",
+      "Margin=0,-4,-12,-4"
+    ],
+    [
+      "Taskbar.Gripper#GripperControl",
+      "Width=Auto",
+      "MinWidth=24"
+    ],
+    [
+      "Grid#SystemTrayFrameGrid > SystemTray.Stack#NotifyIconStack, StackPanel#SystemTrayFrameGrid > SystemTray.Stack#NotifyIconStack",
+      "RenderTransform:=<TranslateTransform X=\"{{$Sinistra}}\" />"
+    ],
+    [
+      "Grid#SystemTrayFrameGrid > SystemTray.NotificationAreaIcons#NotificationAreaIcons, StackPanel#SystemTrayFrameGrid > SystemTray.NotificationAreaIcons#NotificationAreaIcons",
+      "RenderTransform:=<TranslateTransform X=\"{{$Sinistra}}\" />"
+    ],
+    [
+      "Grid#SystemTrayFrameGrid > SystemTray.Stack#MainStack, StackPanel#SystemTrayFrameGrid > SystemTray.Stack#MainStack",
+      "RenderTransform:=<TranslateTransform X=\"{{LargoComandi==``?0:LargoComandi}}\" />",
+      "ActualWidth=>AvvisiA"
+    ],
+    [
+      "Grid#SystemTrayFrameGrid > SystemTray.Stack#NonActivatableStack, StackPanel#SystemTrayFrameGrid > SystemTray.Stack#NonActivatableStack",
+      "RenderTransform:=<TranslateTransform X=\"{{LargoComandi==``?0:LargoComandi}}\" />",
+      "ActualWidth=>AvvisiB"
+    ],
+    [
+      "Grid#SystemTrayFrameGrid > SystemTray.OmniButton#ControlCenterButton, StackPanel#SystemTrayFrameGrid > SystemTray.OmniButton#ControlCenterButton",
+      "RenderTransform:=<TranslateTransform X=\"{{$Sinistra-$Avvisi}}\" />",
+      "ActualWidth=>LargoComandi"
+    ],
+    [
+      "SystemTray.OmniButton#ControlCenterButton > Grid",
+      "Background:=$SfondoIsola",
+      "// È tutta l'isola di sinistra: la freccetta, che prima ne faceva il bordo, è larga 0.",
+      "CornerRadius=8",
+      "ActualWidth=>ApreSinistra"
+    ],
+    [
+      "SystemTray.OmniButton#NotificationCenterButton > Grid",
+      "Background:=$SfondoIsola",
+      "CornerRadius=8",
+      "ActualWidth=>ApreOggi"
+    ],
+    [
+      "Taskbar.ExperienceToggleButton#LaunchListButton[AutomationProperties.AutomationId=StartButton] > Taskbar.TaskListButtonPanel#ExperienceToggleButtonRootPanel",
+      "ActualWidth=>ApreTrova"
+    ]
+  ],
+  "compila": true
+}

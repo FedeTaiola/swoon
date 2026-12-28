@@ -1,0 +1,9 @@
+{
+  "nome": "",
+  "rinnovoClaude": "",
+  "calendari": [
+    { "cerca": "lavoro|ufficio", "colore": "#3F51B5" },
+    { "cerca": "famiglia", "colore": "#33B679" },
+    { "cerca": "festivit", "colore": "#A79B8E", "altri": true }
+  ]
+}
