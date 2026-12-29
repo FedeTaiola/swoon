@@ -16,6 +16,16 @@ La persona con cui parli può non essere un programmatore: parole semplici, i co
 - **Chiedi prima** di installare la barra, riavviare explorer, aprire finestre o simulare tasti: la persona sta usando il PC.
 - Codice, commenti e nomi in italiano, come quello che c'è.
 
+## Swoon (`trova2/`): come deve restare
+- **Niente scatta:** ogni cambio di misura o posto usa le molle di `crates/motion`. Guarda i fotogrammi (`trova2/docs/cinema`) prima di dirlo finito.
+- **Dove si clicca lo dice il mouse:** la cosa si illumina. Niente frecce.
+- **Distanza fissa tra i segni della barra**, su ogni schermo e con qualunque numero di app. Quello che va e viene sta a sinistra dell'orologio e non sposta il resto.
+- **Il pannello di sinistra è alto quanto lo schermo** e la sua cornice non cambia; una card aperta la riempie; le misure si cambiano solo in «Misure».
+- **Il companion mostra una cosa sola** alla volta (`State::pill`); onde e sole ci sono sempre.
+- **Misure in unità, non in pixel,** provate su schermi piccoli e grandi (`--render bar foto.png it dark screen=1366x768`).
+- **Le librerie che qualche edizione di Windows non ha** si caricano per nome, altrimenti il programma non parte.
+- Prove: `cargo test --profile fast --workspace` da `trova2/`.
+
 ## Comandi (da `codice/`)
 | Comando | Cosa fa |
 |---|---|
