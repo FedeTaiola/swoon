@@ -1,14 +1,14 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Assist, Field, Quick, State, What};
-use crate::ui::{draw_sprite, g, pane, pane_at, Ctx, Drawn, Hinge, Out, Spot, Sprite, Ui};
+use crate::ui::{draw_sprite, pane, pane_at, Ctx, Drawn, Hinge, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Card, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
 use smooth_compose::sea::Sea;
-use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
-use smooth_core::color::Color;
+use smooth_compose::{Align, Gfx, Glass, GlassStyle, Layer, Painter, Shape, TextStyle};
+use smooth_core::color::{Color, Palette};
 use smooth_core::config::Edge;
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
@@ -257,12 +257,38 @@ pub enum Poke {
 pub const LEAP: f32 = 15.0;
 pub const STEP: f32 = 6.0;
 
+/// The button that is a thin line until somebody comes near.
+struct Grip {
+    card: Card,
+    word: Layer,
+    wide: Option<(bool, Rect)>,
+    pointed: bool,
+}
+/// What the button is as long as nobody is near: a line in the middle of it.
+pub fn line(r: Rect) -> Rect {
+    let k = r.h / 21.0;
+    rect(r.cx() - 18.0 * k, r.cy() + 1.5 * k, 36.0 * k, 4.0 * k)
+}
+fn around(r: Rect, k: f32) -> Rect {
+    let i = -(2.0 * k).round();
+    r.inset(i, i)
+}
+/// Blue while it leads back.
+pub fn grip(p: &mut Painter, c: &Palette, r: Rect, word: &str, stays: bool) {
+    let q = r.h / 2.0;
+    if stays {
+        p.fill_slant(r, q, c.fire.0, c.fire.1);
+    } else {
+        p.fill(r, q, c.raised);
+    }
+    p.text(word, r, TextStyle { size: 11.0, weight: 400, align: Align::Center, color: if stays { c.on_fire } else { c.text }, wrap: false });
+}
+
 /// A page that is one card of the left panel, opened: how it gets back to its place.
 struct Fold {
     card: Card,
     /// What shows only when it is open.
     late: Layer,
-    arrow: Layer,
     hinge: Option<Hinge>,
 }
 
@@ -285,6 +311,10 @@ pub struct Page {
     body: Option<Body>,
     grid: Option<Body>,
     hover: Option<Frame>,
+    /// One for every card that lights up, so that they come and go by themselves.
+    lit: Vec<(Rect, Frame)>,
+    halo: Option<Frame>,
+    grip: Option<Grip>,
     ring: Option<Frame>,
     focus: Option<Frame>,
     caret: Option<Caret>,
@@ -315,15 +345,12 @@ impl Page {
                     // A picture is its own ground.
                     let (fill, line) = if *q == Quick::Music { (Color::BLACK.alpha(0.0), Color::WHITE.alpha(0.14)) } else { (p.card, p.line) };
                     let card = Card::new(cx.gfx, p.tint.0.alpha(1.0), fill, (cx.scale, line))?;
-                    let (late, arrow) = (cx.gfx.layer()?, cx.gfx.layer()?);
+                    let late = cx.gfx.layer()?;
                     root.Children()?.InsertAtTop(&late.visual)?;
                     let v = card.visual.clone();
                     card.put(&root)?;
                     card.put(&above)?;
-                    let holder = c.CreateContainerVisual()?;
-                    holder.Children()?.InsertAtTop(&arrow.visual)?;
-                    card.put(&holder)?;
-                    fold = Some(Fold { card, late, arrow, hinge: None });
+                    fold = Some(Fold { card, late, hinge: None });
                     v
                 } else {
                     let v = c.CreateContainerVisual()?;
@@ -353,6 +380,9 @@ impl Page {
             body: None,
             grid: None,
             hover: None,
+            lit: vec![],
+            halo: None,
+            grip: None,
             ring: None,
             focus: None,
             caret: None,
@@ -398,9 +428,6 @@ impl Page {
         for v in [&self.root, &self.above] {
             glide(v, (dx * k).round(), (dy * k).round(), on)?;
         }
-        let a = px(if open { h.arrow.1 } else { h.arrow.0 }, k);
-        glide(&f.arrow.visual, a.x, a.y, on)?;
-        go(&f.arrow.visual, h!("RotationAngleInDegrees"), None, if open { 180.0 } else { 0.0 }, on, Duration::ZERO)?;
         for (key, l) in &self.sprites {
             let (Some((holder, pic)), Some(o)) = (&l.pic, other.and_then(|o| o.sprites.get(key))) else { continue };
             let me = l.sprite.r;
@@ -467,7 +494,8 @@ impl Page {
             self.pin(glass, p.w, p.h)?;
             self.headed = 0.0;
             // These are as large as the page.
-            for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
+            let lit = std::mem::take(&mut self.lit).into_iter().map(|l| l.1);
+            for f in [self.hover.take(), self.halo.take(), self.ring.take(), self.focus.take()].into_iter().flatten().chain(lit) {
                 self.drop_part(&f.visual);
             }
         }
@@ -487,12 +515,9 @@ impl Page {
             })?;
             out.spots.append(&mut more.spots);
             out.body = more.body;
-            if f.hinge != out.hinge || f.arrow.stale() {
+            if f.hinge != out.hinge {
                 f.hinge = out.hinge;
                 moved = true;
-                let over = out.hinge.is_some_and(|h| h.over);
-                f.arrow.paint(28.0, 28.0, k, |p| p.icon(g::DOWN, p.area(), 10.0, if over { Color::WHITE.alpha(0.82) } else { cx.st.pal.dim }))?;
-                f.arrow.visual.SetCenterPoint(Vector3 { X: 14.0 * k, Y: 14.0 * k, Z: 0.0 })?;
             }
         }
         self.out = out;
@@ -572,6 +597,30 @@ impl Page {
     fn parts(&mut self, cx: &Cx) -> Result<()> {
         let (k, pal, kids) = (cx.scale, &cx.st.pal, self.root.Children()?);
         let area = (self.size.w, self.size.h);
+        // The cards have new places: the light goes with the next look at the pointer.
+        for i in (0..self.lit.len()).rev().filter(|i| !self.out.lit.contains(&self.lit[*i].0)).collect::<Vec<_>>() {
+            let l = self.lit.remove(i);
+            self.drop_part(&l.1.visual);
+        }
+        if let Some((r, word, stays)) = self.out.grip {
+            if self.grip.is_none() {
+                let card = Card::new(cx.gfx, pal.tint.0.alpha(1.0), pal.raised, (k, Color::BLACK.alpha(0.0)))?;
+                card.solid(true, Duration::ZERO, Duration::ZERO)?;
+                let (holder, word) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
+                word.visual.SetOpacity(0.0)?;
+                holder.Children()?.InsertAtTop(&word.visual)?;
+                card.put(&holder)?;
+                self.pane.as_ref().unwrap_or(&self.root).Children()?.InsertAtTop(&card.visual)?;
+                self.grip = Some(Grip { card, word, wide: None, pointed: false });
+            }
+            let g = self.grip.as_ref().unwrap();
+            g.card.visual.SetSize(Vector2 { X: area.0, Y: area.1 })?;
+            g.card.size(area.0, area.1)?;
+            g.word.paint(r.w, r.h, k, |p| grip(p, pal, p.area(), word, stays))?;
+            let r = px(r, k);
+            g.word.visual.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
+            self.swell(cx)?;
+        }
         match self.out.ring {
             Some((r, q)) => {
                 if self.ring.is_none() {
@@ -953,7 +1002,9 @@ impl Page {
 
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
-        let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
+        let on = p.and_then(|p| self.spot(p)).map(|s| (s.r, s.halo));
+        let glow = p.and_then(|p| self.spot(p).filter(|s| !s.halo && !self.out.lit.contains(&s.r)).and_then(|s| Some((p, s.r, s.glow?))));
+        self.shine(cx, on)?;
         let start = p.and_then(|p| self.spot(p)?.pic.as_ref()).and_then(|key| self.sprites.get(key)).is_some_and(|l| l.sprite.draw == Drawn::Mark);
         self.greet(cx, start)?;
         let at = p.and_then(|p| self.spot(p)?.pic.clone());
@@ -1002,8 +1053,62 @@ impl Page {
         Ok(())
     }
 
+    /// The card under the pointer lights up, whatever on it is pointed at, and a switch gets its ring.
+    fn shine(&mut self, cx: &Cx, on: Option<(Rect, bool)>) -> Result<()> {
+        let (k, area, time) = (cx.scale, (self.size.w, self.size.h), cx.motion.content_in());
+        let card = on.and_then(|(s, _)| self.out.lit.iter().find(|c| c.contains(s.cx(), s.cy())).copied());
+        for (_, f) in self.lit.iter().filter(|l| Some(l.0) != card) {
+            f.hide(time)?;
+        }
+        if let Some(c) = card {
+            if !self.lit.iter().any(|l| l.0 == c) {
+                let f = Frame::new(cx.gfx, area, 0.0, cx.st.pal.glow)?;
+                self.root.Children()?.InsertAbove(&f.visual, &self.paper().visual)?;
+                self.lit.push((c, f));
+            }
+            let f = &self.lit.iter().find(|l| l.0 == c).unwrap().1;
+            f.go(px(c, k), views::trova::CARD * k, None, time)?;
+        }
+        match on.filter(|o| o.1) {
+            Some((r, _)) => {
+                if self.halo.is_none() {
+                    let f = Frame::new(cx.gfx, area, (4.0 * k).round(), cx.st.pal.accent.alpha(0.3))?;
+                    self.root.Children()?.InsertAbove(&f.visual, &self.paper().visual)?;
+                    self.halo = Some(f);
+                }
+                let r = r.inset(-4.0, -4.0);
+                self.halo.as_ref().unwrap().go(px(r, k), r.w / 2.0 * k, None, time)?;
+            }
+            None => self.halo.iter().try_for_each(|f| f.hide(time))?,
+        }
+        if let Some(g) = &mut self.grip {
+            g.pointed = self.out.grip.is_some_and(|g| on.is_some_and(|o| o.0 == g.0));
+        }
+        self.swell(cx)
+    }
+    /// The line in the rim is a button while the pointer or the keyboard is on it.
+    fn swell(&mut self, cx: &Cx) -> Result<()> {
+        let (Some((r, _, stays)), k) = (self.out.grip, cx.scale) else { return Ok(()) };
+        let r = px(r, k);
+        let keys = self.focus.as_ref().is_some_and(|f| f.at() == Some(around(r, k)));
+        let Some(g) = &mut self.grip else { return Ok(()) };
+        let wide = stays || g.pointed || keys;
+        let to = if wide { r } else { line(r) };
+        let was = g.wide.replace((wide, to));
+        if was == Some((wide, to)) {
+            return Ok(());
+        }
+        let on = cx.motion.panel().filter(|_| was.is_some());
+        g.card.go(to, to.h / 2.0, on)?;
+        fade(&g.word.visual, None, if wide { 1.0 } else { 0.0 }, if wide { cx.motion.content_in() } else { cx.motion.content_out() }, Duration::ZERO)
+    }
+
     /// The frame that shows where the keyboard is.
     pub fn focus(&mut self, cx: &Cx, w: &What, p: Option<Place>) -> Result<()> {
+        self.focus_at(cx, w, p)?;
+        self.swell(cx)
+    }
+    fn focus_at(&mut self, cx: &Cx, w: &What, p: Option<Place>) -> Result<()> {
         if let Some(f) = &self.focus {
             f.hide(Duration::ZERO)?;
         }
@@ -1020,7 +1125,10 @@ impl Page {
                     self.root.Children()?.InsertAtTop(&f.visual)?;
                     self.focus = Some(f);
                 }
-                self.focus.as_ref().unwrap().go(px(r, k), q * k, None, Duration::ZERO)
+                let at = px(r, k);
+                // The button in the rim lies over everything, so its frame goes around it.
+                let at = if self.out.grip.is_some_and(|g| g.0 == r) { around(at, k) } else { at };
+                self.focus.as_ref().unwrap().go(at, q * k, None, Duration::ZERO)
             }
             Place::Body(_) | Place::Grid(_) => {
                 let list = if matches!(p, Place::Grid(_)) { &mut self.grid } else { &mut self.body };

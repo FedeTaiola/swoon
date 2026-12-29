@@ -78,6 +78,7 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        st.fill = views::quick::fill(&st);
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
@@ -212,7 +213,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "quick" => What::Quick(Quick::Main),
         "music" => What::Quick(Quick::Music),
         "sizes" => What::Quick(Quick::Sizes),
-        "screen" => What::Quick(Quick::Screen),
         "silence" => {
             (st.track, st.cover, st.soft) = (None, None, None);
             (st.heard, st.queue) = (vec![], vec![]);
@@ -531,11 +531,13 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
             views::trova::card(&mut ui, r);
         }
         views::draw(&mut ui, w);
-        if let Some(h) = ui.out.hinge {
-            views::trova::chevron(&ui, h.arrow.1, true, h.over);
+        if ui.out.hinge.is_some() {
             views::more(&mut ui, w);
         }
         out = ui.out;
+        if let Some((r, word, stays)) = out.grip {
+            crate::surface::grip(p, &st.pal, if stays { r } else { crate::surface::line(r) }, if stays { word } else { "" }, stays);
+        }
         if let Some((r, q)) = out.ring {
             p.stroke(r, q, 2.0, st.pal.accent);
         }

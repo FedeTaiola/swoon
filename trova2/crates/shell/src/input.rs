@@ -9,7 +9,7 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::{quick, topic};
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Card, Edge, Island, Span};
+use smooth_core::config::{Bar, Card, Island, Span};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
@@ -22,10 +22,12 @@ use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-/// The cards of the left panel while their sizes change: where each is, and the one that is held.
+/// The cards of the left panel while their sizes change: how high each is and what it shows, and
+/// how high they were when one of them was taken.
 pub struct Deck {
     h: [Animated; 5],
-    held: Option<(Card, f32)>,
+    look: [[Animated; 5]; 5],
+    from: Option<[f32; 5]>,
     alive: Arc<AtomicBool>,
 }
 impl Drop for Deck {
@@ -200,8 +202,7 @@ impl App {
             }
             Grab::Card(card, from, h) => {
                 let (card, from, h) = (*card, *from, *h);
-                // The panel stands on the bar, so its cards grow away from it.
-                let more = if self.st.cfg.bar.edge == Edge::Bottom { from - y } else { y - from };
+                let more = if quick::by_its_foot(card) { y - from } else { from - y };
                 self.aim(Some((card, h + more)));
             }
             Grab::App(..) => self.drag_app(n, x),
@@ -603,7 +604,7 @@ impl App {
         }
     }
     /// The screen the panel is on.
-    fn stage(&self) -> Option<crate::ui::Ctx> {
+    pub fn stage(&self) -> Option<crate::ui::Ctx> {
         let p = self.shown.panel.as_ref()?;
         self.screens.iter().find(|s| s.m.id == p.monitor).map(|s| s.ctx)
     }
@@ -621,20 +622,37 @@ impl App {
                 link.send(Msg::Frame);
             }
         });
-        self.deck = Some(Deck { h: quick::heights(&self.st.cfg.bar, ctx, None).map(Animated::new), held: None, alive });
+        let h = quick::heights(&self.st, &self.st.cfg.bar, ctx);
+        let look = std::array::from_fn(|i| quick::look(&self.st, Card::ALL[i], h[i]).map(Animated::new));
+        self.deck = Some(Deck { h: h.map(Animated::new), look, from: None, alive });
     }
     /// Send the cards to where their sizes want them. The one that is held is where the finger is.
     fn aim(&mut self, held: Option<(Card, f32)>) {
         self.deal();
         let (Some(ctx), Some(deck)) = (self.stage(), &mut self.deck) else { return };
-        let to = quick::heights(&self.st.cfg.bar, ctx, held);
-        deck.held = held.map(|(c, _)| (c, to[c as usize]));
         let (now, spring) = (Instant::now(), self.motion.panel());
+        let to = match held {
+            Some((card, h)) => {
+                let from = *deck.from.get_or_insert_with(|| deck.h.map(|a| a.value(now)));
+                quick::hold(&self.st, ctx, from, card, h)
+            }
+            None => {
+                deck.from = None;
+                quick::heights(&self.st, &self.st.cfg.bar, ctx)
+            }
+        };
+        self.st.held = held.map(|(c, _)| (c, quick::nearest(&self.st, ctx, c, to[c as usize])));
         for (i, a) in deck.h.iter_mut().enumerate() {
-            if held.is_some_and(|h| h.0 as usize == i) {
+            if held.is_some() {
+                // All of them follow the finger: together they are always as high as the frame.
                 a.set(to[i]);
             } else if a.target() != to[i] {
                 a.go(now, to[i], spring);
+            }
+            for (a, to) in deck.look[i].iter_mut().zip(quick::look(&self.st, Card::ALL[i], to[i])) {
+                if a.target() != to {
+                    a.go(now, to, self.motion.follow());
+                }
             }
         }
         self.frame();
@@ -643,28 +661,23 @@ impl App {
     pub fn frame(&mut self) {
         let Some(d) = &self.deck else { return };
         let now = Instant::now();
-        self.st.deck = Some(d.h.map(|a| a.value(now)));
-        let done = d.held.is_none() && d.h.iter().all(|a| a.settled(now));
+        self.st.deck = Some((d.h.map(|a| a.value(now)), d.look.map(|l| l.map(|a| a.value(now)))));
+        let done = d.from.is_none() && d.h.iter().chain(d.look.iter().flatten()).all(|a| a.settled(now));
         if done || self.panel() != Some(&What::Quick(Quick::Sizes)) {
-            (self.deck, self.st.deck) = (None, None);
+            (self.deck, self.st.deck, self.st.held) = (None, None, None);
         }
         self.dirty |= topic::VIEW;
     }
     fn let_go_of(&mut self, card: Card) {
-        if let Some((_, h)) = self.deck.as_ref().and_then(|d| d.held) {
-            self.resize_card(card, quick::nearest(card, h));
+        if let Some((_, span)) = self.st.held.filter(|h| h.0 == card) {
+            self.resize_card(card, span);
         }
     }
     pub fn resize_card(&mut self, card: Card, span: Span) {
-        let was = self.st.cfg.bar.span(card);
         self.deal();
         self.set(|c| c.bar.resize(card, span));
         self.aim(None);
         self.dirty |= topic::VIEW;
-        // A large card shows things that nobody has asked for yet.
-        if span == Span::Large && was != span {
-            self.prepare(&What::Quick(Quick::Main));
-        }
     }
     fn slide_end(&mut self, s: &Slide) {
         // A song is moved once, when the finger lifts.

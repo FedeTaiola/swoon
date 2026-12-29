@@ -68,8 +68,8 @@ pub enum Quick {
     Music,
     Wifi,
     Bluetooth,
+    /// Volume and light with all that belongs to them.
     Sound,
-    Screen,
     /// The computer: battery, processor, memory.
     Power,
     /// Programs in the background.
@@ -526,7 +526,13 @@ pub struct State {
     pub spotify: crate::spotify::Linked,
     pub levels: [f32; os::audio::BANDS],
     /// How high the cards of the left panel are while their sizes change.
-    pub deck: Option<[f32; 5]>,
+    pub deck: Option<([f32; 5], [crate::views::quick::Look; 5])>,
+    /// The card that is held, and the size it would get now.
+    pub held: Option<(smooth_core::config::Card, smooth_core::config::Span)>,
+    /// How many rows its cards have something for, see `quick::fill`.
+    pub fill: [usize; 5],
+    /// How many apps were last seen playing.
+    pub sounded: usize,
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
@@ -666,6 +672,9 @@ impl State {
             spotify: Default::default(),
             levels: Default::default(),
             deck: None,
+            held: None,
+            fill: [2, 3, 3, 6, 3],
+            sounded: 3,
             sound: Default::default(),
             mixer: false,
             net: Default::default(),

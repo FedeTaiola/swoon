@@ -114,6 +114,8 @@ pub struct Spot {
     pub role: Role,
     /// Corner radius of the hover highlight; `None`: no highlight.
     pub glow: Option<f32>,
+    /// Instead of the highlight a ring of light around it.
+    pub halo: bool,
     /// A slider's value.
     pub value: f32,
     /// Shown in a bubble while hovering.
@@ -186,8 +188,6 @@ pub struct Hinge {
     pub to: Rect,
     /// How much lower its first line stands when it is closed.
     pub shift: f32,
-    /// The arrow, closed and open.
-    pub arrow: (Rect, Rect),
     /// It paints its own ground, a picture.
     pub over: bool,
 }
@@ -208,6 +208,10 @@ pub struct Out {
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
+    /// Cards that light up as a whole while the pointer is anywhere on them.
+    pub lit: Vec<Rect>,
+    /// The line in the lower rim that swells to a button: its place then, its word, and whether it stays one.
+    pub grip: Option<(Rect, &'static str, bool)>,
     /// This page is one card that has grown out of a place.
     pub hinge: Option<Hinge>,
     /// Text fields: where the text starts, how wide it is, its size.
@@ -274,6 +278,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             detail: String::new(),
             role: Role::Button,
             glow: Some(glow),
+            halo: false,
             value: 0.0,
             tip: None,
             drag: None,

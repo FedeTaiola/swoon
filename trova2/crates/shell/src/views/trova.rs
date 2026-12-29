@@ -12,9 +12,9 @@ pub const AIR: f32 = 8.0;
 pub const CARD: f32 = 16.0;
 pub const WHITE: Color = Color::WHITE;
 
-/// A column as high as the screen, up to the height where its cards have the shape they were drawn with.
-pub fn column(ctx: Ctx) -> (f32, f32) {
-    (W, (ctx.h - 24.0).min(TALLEST))
+/// The right column: as high as the screen, up to the height where its cards have the shape they were drawn with.
+pub fn column(st: &State, ctx: Ctx) -> (f32, f32) {
+    (W, crate::layout::tallest(st, ctx).min(TALLEST))
 }
 const TALLEST: f32 = 766.0;
 
@@ -37,24 +37,16 @@ pub fn card(ui: &Ui, r: Rect) {
     ui.p.fill(r, CARD, ui.c.card);
     ui.p.stroke(r.inset(0.5, 0.5), CARD - 0.5, 1.0, ui.c.line);
 }
-/// The arrow that opens a card: quiet, the whole card says the rest. `over`: it lies on a picture.
-pub fn chevron(ui: &Ui, r: Rect, open: bool, over: bool) {
-    ui.p.icon(if open { g::UP } else { g::DOWN }, r, 10.0, if over { WHITE.alpha(0.82) } else { ui.c.dim });
-}
-/// The first line of a card: sign, name, a value at the right and the arrow, which moves by itself when it opens.
-pub fn head(ui: &mut Ui, r: Rect, glyph: char, name: &str, value: &str, open: bool) {
+/// The first line of a card: sign, name and a value at the right.
+pub fn head(ui: &mut Ui, r: Rect, glyph: char, name: &str, value: &str) {
     let c = ui.c;
     let mut a = r;
     a.cut_left(12.0);
     ui.p.icon(glyph, a.cut_left(22.0), 16.0, c.text);
     a.cut_left(9.0);
-    let arrow = a.cut_right(36.0);
-    if !open {
-        chevron(ui, rect(arrow.x, r.cy() - 14.0, 28.0, 28.0), false, false);
-    }
+    a.cut_right(16.0);
     if !value.is_empty() {
         let w = ui.p.measure(value, 11.0, 400) + 2.0;
-        a.cut_right(8.0);
         ui.right(value, a.cut_right(w), 11.0, 400, c.dim);
     }
     a.cut_right(8.0);

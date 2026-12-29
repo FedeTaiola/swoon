@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Card, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Span, Theme, Voice};
+use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme, Voice};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -610,7 +610,7 @@ impl App {
                     top: match widget {
                         Some(Island::Memory) => Some(true),
                         Some(Island::Cpu) => Some(false),
-                        _ => self.panel().is_some_and(|w| *w == What::Quick(Quick::Power) || self.large(w, Card::Computer)).then_some(true),
+                        _ => self.panel().is_some_and(|w| matches!(w, What::Quick(_))).then_some(true),
                     },
                 };
                 let _ = self.to.stats.send(ask);
@@ -689,7 +689,7 @@ impl App {
                 let cmd = match self.panel() {
                     Some(What::Quick(Quick::Wifi)) => net::Cmd::Scan,
                     Some(What::Quick(Quick::Bluetooth)) => net::Cmd::Devices,
-                    Some(w) if self.large(w, Card::Links) => {
+                    Some(What::Quick(Quick::Main | Quick::Sizes)) if self.lists_networks() => {
                         let _ = self.to.net.send(net::Cmd::Devices);
                         net::Cmd::Scan
                     }
@@ -1039,6 +1039,9 @@ impl App {
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
+                    if !s.sessions.is_empty() {
+                        st.sounded = s.sessions.len();
+                    }
                     st.sound = s;
                     self.dirty |= topic::SOUND;
                     if turned && self.bubble.1.volume(Instant::now()) {
@@ -1916,6 +1919,9 @@ impl App {
             self.st.hello += 1;
             self.st.why = None;
         }
+        if matches!(what, What::Quick(_)) && !matches!(self.panel(), Some(What::Quick(_))) {
+            self.st.fill = crate::views::quick::fill(&self.st);
+        }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
@@ -1955,14 +1961,14 @@ impl App {
         self.soft = true;
         self.dirty |= topic::VIEW;
     }
-    /// Whether this is the left panel with nothing opened and that card is large: then it shows part of its page.
-    fn large(&self, w: &What, card: Card) -> bool {
-        matches!(w, What::Quick(Quick::Main | Quick::Sizes)) && self.st.cfg.bar.span(card) == Span::Large
+    /// Whether the left panel has the room to list networks.
+    fn lists_networks(&self) -> bool {
+        self.stage().is_some_and(|ctx| crate::views::quick::lists_networks(&self.st, ctx))
     }
     /// Have ready what a panel is going to show.
     pub fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound) | What::Assist(Assist::Volume)) || self.large(w, Card::Levels);
+        let watch = matches!(w, What::Quick(_) | What::Assist(Assist::Volume));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
@@ -2034,7 +2040,7 @@ impl App {
                     }
                     Quick::Main | Quick::Sizes => {
                         let _ = self.to.net.send(net::Cmd::Refresh);
-                        if self.large(w, Card::Links) {
+                        if self.lists_networks() {
                             self.after(Tick::Rescan, 0);
                         }
                     }

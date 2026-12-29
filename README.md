@@ -27,11 +27,12 @@ cercano su YouTube, GitHub e Wikipedia.
 
 **Nelle finestre Salva e Apri** premi il tasto Windows, cerchi la cartella e la finestra ci salta dentro.
 
-**A sinistra, il PC:** musica con i brani di Spotify, Wi-Fi, Bluetooth, audio, luminosità, batteria, app in background. Un clic in qualsiasi punto
-di una card la apre, un altro la richiude; la cornice resta sempre della stessa altezza. Con «Misure» ogni card diventa piccola, media o grande:
-trascini, oppure scegli P, M o G. Dietro la freccia della luce ci sono otto comandi rapidi e il tema chiaro o scuro.
+**A sinistra, il PC:** musica con i brani di Spotify, Wi-Fi, Bluetooth, audio, luminosità, batteria, app in background. Il pannello è
+alto quanto lo schermo e le card se lo dividono: più spazio hanno, più cose mostrano. Un clic in qualsiasi punto di una card la apre, un altro la
+richiude. In «Volume e luce» ci sono anche il volume di ogni app, otto comandi rapidi e il tema chiaro o scuro. Per cambiare le misure porta il mouse
+sulla lineetta in fondo al pannello, che diventa il pulsante «Misure»: trascini una card, oppure scegli P, M o G.
 
-![Il pannello di sinistra: chiuso, con la batteria aperta, mentre si scelgono le misure](docs/immagini/misure.jpg)
+![Il pannello di sinistra: chiuso, con volume e luce aperti, mentre si scelgono le misure](docs/immagini/misure.jpg)
 
 **Il companion** è il cerchio con l'onda accanto al tasto Windows (<kbd>Win</kbd>+<kbd>C</kbd>). Ti dice una cosa per volta, con il pulsante per
 farla: un evento che sta per iniziare, il lavoro da cui riprendere, una pausa, il disco quasi pieno. «Non ora» la mette via fino a domani.
@@ -127,7 +128,7 @@ spegnere e saltano quello che i gestori di password segnano come privato.
 
 ## Limiti
 
-- La 0.8.0 è provata dal vivo su un PC solo, con un monitor. Le altre misure di schermo sono controllate solo in immagine.
+- La 0.9.0 è provata dal vivo su un PC solo, con un monitor. Le altre misure di schermo sono controllate solo in immagine.
 - Con una finestra da amministratore in primo piano il tasto Windows arriva prima a Windows: Swoon se ne accorge e apre il suo Start al suo posto,
   ma quello di Windows può vedersi per un attimo.
 - Desktop virtuali e <kbd>Win</kbd>+<kbd>Tab</kbd> restano di Windows.

@@ -152,10 +152,17 @@ pub fn scale(wanted: f32, w: i32, h: i32) -> f32 {
 }
 const LEAST: (f32, f32) = (820.0, 640.0);
 
+/// How far from the edge of the screen a panel stays that keeps the whole row clear.
+fn clear_of_bar(st: &State) -> f32 {
+    MARGIN + bar::H + if st.cfg.bar.magnify { 16.0 } else { 10.0 }
+}
+/// How high a side panel can be: as the screen, but one that floats leaves the bar free.
+pub fn tallest(st: &State, ctx: Ctx) -> f32 {
+    ctx.h - MARGIN - if st.cfg.bar.floating_panels { clear_of_bar(st) } else { MARGIN }
+}
 /// Keep the whole row clear.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
-    let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
-    let inset = MARGIN + bar::H + gap;
+    let inset = clear_of_bar(st);
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));

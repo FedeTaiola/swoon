@@ -24,8 +24,8 @@ const WEEKS: f32 = 6.0;
 /// What is above the weeks in their card: title and names of the days.
 const HEAD: f32 = 60.0;
 
-pub fn size(_: &State, ctx: Ctx) -> (f32, f32) {
-    column(ctx)
+pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    column(st, ctx)
 }
 
 /// The line at the top, the month, what comes next.
