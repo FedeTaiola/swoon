@@ -53,7 +53,7 @@ Un sole e due onde, accanto al tasto Windows. Quasi sempre sta zitto. Quando par
 
 - **Prende i codici al volo.** Il codice arriva in una notifica: un clic ed è copiato.
 - **Ti avvisa in tempo.** Un impegno che inizia, la batteria che finisce prima, la pioggia quando esci.
-- **Gli chiedi le cose.** «Cosa ho domani?», «piove sabato?», «quanto spazio ho?». Scrivendo o a voce.
+- **Gli chiedi le cose, a voce o scrivendo.** «Ho palestra domani?», «piove sabato?», «quanto spazio ho?». Ogni risposta ha la sua figura, e la voce resta sul PC.
 - **Ricorda al momento giusto.** «Quando apro Word, salva una copia.»
 - **Sa farsi da parte.** «Non ora» lo mette via fino a domani.
 
@@ -158,7 +158,7 @@ Nessuna statistica, nessun account, nessun server nostro. Dal PC esce solo quest
 | Claude Code | la tua domanda, il documento o il testo copiato | solo dopo che hai detto sì, ogni volta |
 | speed.cloudflare.com | dati di prova, niente di tuo | solo se premi «Prova velocità» |
 | lrclib.net | titolo e artista del brano | solo se accendi le parole della musica |
-| Riconoscimento vocale di Windows | la tua voce | solo se premi il microfono del companion |
+| GitHub | niente di tuo: scarica il motore della voce, 497 MB | una volta sola, se decidi di parlare al companion. La tua voce resta sul PC |
 
 Il link del calendario e il permesso di Spotify sono cifrati per il tuo utente di Windows. Gli appunti restano in una cartella sul PC, si possono spegnere e saltano quello che i gestori di password segnano come privato.
 
@@ -242,6 +242,6 @@ Parte da **[smooth](https://github.com/fursonek/smooth) di fursonek**, versione 
 
 ## Licenza
 
-[GNU GPL, versione 3](LICENSE): puoi usarla, modificarla e ridarla ad altri, con la stessa licenza e il codice aperto. `motion`, `shapes` e `compose` sono anche MIT o Apache 2.0. Meteo di [Open-Meteo](https://open-meteo.com), CC BY 4.0. Carattere [Poppins](https://fonts.google.com/specimen/Poppins), [licenza OFL](trova2/crates/compose/res/Poppins-OFL.txt).
+[GNU GPL, versione 3](LICENSE): puoi usarla, modificarla e ridarla ad altri, con la stessa licenza e il codice aperto. `motion`, `shapes` e `compose` sono anche MIT o Apache 2.0. Voce: [Parakeet TDT 0.6b v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) di NVIDIA, CC BY 4.0, con [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), Apache 2.0, e [Silero VAD](https://github.com/snakers4/silero-vad), MIT. Meteo di [Open-Meteo](https://open-meteo.com), CC BY 4.0. Carattere [Poppins](https://fonts.google.com/specimen/Poppins), [licenza OFL](trova2/crates/compose/res/Poppins-OFL.txt).
 
 Swoon non è collegata a smooth, Microsoft, Anthropic, Google o Spotify.

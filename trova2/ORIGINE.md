@@ -26,6 +26,8 @@ Licenza GPL-3.0 (`LICENSE`), come Trova; i moduli `motion`, `shapes` e `compose`
 - **Presi da smooth 0.7.0 il 29/12/2026,** nei nostri menu e con i nostri colori: prova di velocità (`platform/src/speed.rs`), dischi e chiavette (`drives.rs`), cuffie (`headset.rs`), testo nelle immagini (`ocr.rs`), scaricamenti (`downloads.rs`), avanzamento sotto le icone (`tray.rs`), parole dei brani (`shell/src/words.rs`), codice QR.
 - **Nostro, il companion in grande:** `shell/src/compagno.rs`, `views/{carta,puntini,sapevi,risposte,giornata}.rs`, `core/src/{chiedi,quando}.rs`, `platform/src/{converti,parole}.rs`; il salto alla lettera è in `views/az.rs`. Cosa sa fare tutto: `GUIDA.md`.
 
+- **La voce (1.1.0), nostra:** `platform/src/detta.rs`, `shell/src/voce.rs`, `views/voce.rs`. Il motore non è dentro il programma: lo scarica Swoon la prima volta. Modello [Parakeet TDT 0.6b v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) di NVIDIA (CC BY 4.0), convertito a int8 dal progetto [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0), che lo fa girare con ONNX Runtime di Microsoft (MIT); le pause le trova [Silero VAD](https://github.com/snakers4/silero-vad) (MIT).
+
 ## Comandi (da `trova2/`)
 | Comando | Cosa fa |
 |---|---|

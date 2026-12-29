@@ -7,6 +7,7 @@ pub mod apps;
 pub mod audio;
 pub mod clipboard;
 pub mod converti;
+pub mod detta;
 pub mod dialog;
 pub mod downloads;
 pub mod drives;

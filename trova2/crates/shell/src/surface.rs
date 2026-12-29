@@ -74,6 +74,8 @@ struct Body {
     scroll: f32,
     /// These are the weeks of the calendar, not the list.
     weeks: bool,
+    /// As in `Out::tail`.
+    tail: bool,
     out: Out,
 }
 
@@ -95,7 +97,7 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, weeks, out: Out::default() })
+        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, weeks, tail: false, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -133,7 +135,8 @@ impl Body {
                 let top = (y * k).round();
                 l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
                 if self.limit() > 0.0 {
-                    soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, if self.weeks { 6.0 } else { 26.0 } * k)?;
+                    let soft = if self.weeks { 6.0 } else if self.tail { views::voce::SOTTO } else { 26.0 };
+                    soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, soft * k)?;
                 }
                 kids.InsertAtBottom(&l.visual)?;
             }
@@ -217,6 +220,17 @@ impl Body {
         self.paint(cx, w, false)?;
         glide(&self.scroller, 0.0, -(self.scroll * cx.scale).round(), None)?;
         self.mark(cx.scale, None)
+    }
+}
+
+/// Where a scrolled part that has changed begins, and where it goes. `was`: whether it was being written, how far it was
+/// scrolled and how far it could be. `now`: whether it is, and how far it can be.
+fn follows(was: (bool, f32, f32), now: (bool, f32), view: f32) -> (f32, f32) {
+    match (was.0, now.0) {
+        (_, true) if was.1 >= was.2 - 1.0 => (was.1, now.1),
+        // It is done: from its beginning, coming from no further than what has been painted.
+        (true, false) => (was.1.min(view / 2.0), 0.0),
+        _ => (was.1, was.1.clamp(0.0, now.1)),
     }
 }
 
@@ -566,9 +580,10 @@ impl Page {
         }
         match self.out.body {
             Some((area, total)) => {
-                if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
+                if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total || b.tail != self.out.tail) {
                     let was = self.body.take();
                     let mut b = Body::new(cx, &self.root, area, total, false)?;
+                    b.tail = self.out.tail;
                     if swap {
                         b.scroll = 0.0;
                         fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
@@ -577,11 +592,15 @@ impl Page {
                         }
                     } else if let Some(old) = was {
                         self.drop_part(&old.clip);
-                        b.scroll = old.scroll.clamp(0.0, b.limit());
-                        glide(&b.scroller, 0.0, -(old.scroll * k).round(), None)?;
+                        let (from, to) = follows((old.tail, old.scroll, old.limit()), (b.tail, b.limit()), area.h);
+                        b.scroll = to;
+                        glide(&b.scroller, 0.0, -(from * k).round(), None)?;
                         // It has become shorter than where it stood: it goes there, it does not jump.
-                        if b.scroll != old.scroll {
-                            glide(&b.scroller, 0.0, -(b.scroll * k).round(), cx.motion.follow())?;
+                        if b.scroll != from {
+                            // Many lines at once leave one after the other, not in a flash.
+                            let righe = ((b.scroll - from).abs() / 24.0).max(1.0);
+                            let on = cx.motion.follow().map(|s| if b.tail { Spring::new(s.omega / righe.sqrt(), 1.0) } else { s });
+                            glide(&b.scroller, 0.0, -(b.scroll * k).round(), on)?;
                         }
                     }
                     // It must be in its place before it is seen for the first time.
@@ -739,10 +758,28 @@ impl Page {
         Ok(())
     }
 
+    /// Where the sea stands higher or lower than on the page before, it is still one sea: it goes there from where it was.
+    fn same_sea(&mut self, cx: &Cx, was: &Page) -> Result<()> {
+        for (key, l) in &mut self.sprites {
+            let Some(old) = was.sprites.get(key).filter(|o| (o.sprite.r.w, o.sprite.r.h) == (l.sprite.r.w, l.sprite.r.h) && o.sprite.r.y != l.sprite.r.y) else { continue };
+            let (Some(sea), Some((holder, _)), Some(_), Some((under, _))) = (&mut l.sea, &l.pic, &old.sea, &old.pic) else { continue };
+            let (from, to, on) = (px(old.sprite.r, cx.scale).y, px(l.sprite.r, cx.scale).y, cx.motion.panel());
+            if on.is_none() {
+                continue;
+            }
+            fade(under, None, 0.0, Duration::ZERO, Duration::ZERO)?;
+            go(holder, h!("Offset.Y"), Some(from), to, on, Duration::ZERO)?;
+            sea.basso(old.sprite.r.y < 0.0, None)?;
+            sea.basso(l.sprite.r.y < 0.0, on)?;
+        }
+        Ok(())
+    }
+
     /// Match the sprites on screen with the ones the view declared: move, change, add, remove.
     fn sprites(&mut self, cx: &Cx, w: &What) -> Result<()> {
         let k = cx.scale;
-        let (above, head) = (self.above.Children()?, self.head.Children()?);
+        // The light of the pointer lies on buttons, so they belong to the paper.
+        let (above, head, paper) = (self.above.Children()?, self.head.Children()?, self.paper().visual.Children()?);
         let list = std::mem::take(&mut self.out.sprites);
         let first = self.sprites.is_empty();
         let mut old = std::mem::take(&mut self.sprites);
@@ -752,7 +789,7 @@ impl Page {
             let fresh = was.is_none();
             let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None, panes: vec![], sea: None });
             let q = r.h / 2.0;
-            let kids = if s.heads() { &head } else { &above };
+            let kids = if s.heads() { &head } else if matches!(s.draw, Drawn::Button(..)) { &paper } else { &above };
             match &s.draw {
                 Drawn::Az(..) => self.letter_sprite(cx, &mut live, s, fresh)?,
                 Drawn::Dot(col) => {
@@ -820,7 +857,7 @@ impl Page {
                     }
                     if fresh {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if matches!(s.draw, Drawn::Mark | Drawn::Sea(_) | Drawn::Sign(..)) { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        let ground = if matches!(s.draw, Drawn::Mark | Drawn::Sea(_) | Drawn::Sign(..) | Drawn::Button(..)) { r.h / 2.0 } else { self.ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if matches!(s.draw, Drawn::Cover(..)) {
@@ -842,7 +879,12 @@ impl Page {
                             cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
                         }
                     }
-                    if self.held.as_deref() != Some(&s.key) {
+                    // A spring that is started again loses its speed, and a button is painted often while words appear.
+                    let still = !fresh && matches!(s.draw, Drawn::Button(..)) && live.sprite.r == s.r;
+                    if let Some(sea) = &mut live.sea {
+                        sea.basso(s.r.y < 0.0, cx.motion.follow().filter(|_| !fresh))?;
+                    }
+                    if self.held.as_deref() != Some(&s.key) && !still {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
                     }
                     if fresh && (!first || matches!(s.draw, Drawn::Sign(..))) {
@@ -867,8 +909,8 @@ impl Page {
                 _ => continue,
             };
             fade(&v, None, 0.0, out, Duration::ZERO)?;
-            let host = if l.sprite.heads() { &self.head } else { &self.above };
-            self.gone.push((host.clone(), v, Instant::now() + out));
+            let host = if l.sprite.heads() { self.head.clone() } else if matches!(l.sprite.draw, Drawn::Button(..)) { self.paper().visual.cast()? } else { self.above.clone() };
+            self.gone.push((host, v, Instant::now() + out));
         }
         self.out.sprites = list;
         Ok(())
@@ -1024,6 +1066,12 @@ impl Page {
     pub fn levels(&self, v: &[f32; 5], time: Duration) {
         if let Some(w) = &self.wave {
             let _ = w.2.set(v, time);
+        }
+    }
+    /// The same for the sea, when it listens.
+    pub fn voce(&mut self, level: f32) {
+        for sea in self.sprites.values_mut().filter_map(|l| l.sea.as_mut()) {
+            let _ = sea.voce(level);
         }
     }
     pub fn has_wave(&self) -> bool {
@@ -1411,6 +1459,7 @@ impl Surface {
             next.paint(cx, &self.glass, what, r, false)?;
             let out = cx.motion.content_out();
             next.open_up(cx, &self.glass, still)?;
+            next.same_sea(cx, &self.page)?;
             let was = std::mem::replace(&mut self.page, next);
             if still {
                 let into = cx.motion.content_in();
@@ -1499,5 +1548,12 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn what_is_being_written_stays_at_its_end() {
+        assert_eq!(follows((true, 24.0, 24.0), (true, 48.0), 132.0), (24.0, 48.0), "a line more");
+        assert_eq!(follows((true, 0.0, 24.0), (true, 48.0), 132.0), (0.0, 0.0), "somebody reads further up");
+        assert_eq!(follows((true, 900.0, 900.0), (false, 700.0), 222.0), (111.0, 0.0), "done: from its beginning");
+        assert_eq!(follows((false, 80.0, 90.0), (false, 40.0), 132.0), (80.0, 40.0), "a list that got shorter");
     }
 }

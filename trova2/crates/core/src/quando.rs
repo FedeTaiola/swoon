@@ -99,7 +99,20 @@ pub fn leggi(text: &str) -> Option<Memo> {
         prima
     };
     cosa = cosa.trim_matches([',', ':', ' ', '.', ';']).to_string();
-    // «ricordami di …» is not part of it.
+    cosa = pulita(cosa);
+    (!cosa.is_empty()).then(|| Memo { quando, cosa: crate::i18n::capital(&cosa) })
+}
+/// «ricordami di chiamare Marco»: what, where no moment was said. `None`: one was, and it was not understood.
+pub fn senza_momento(text: &str) -> Option<String> {
+    let parole: Vec<&str> = text.split_whitespace().collect();
+    if !chiede(text) || (0..parole.len()).any(|i| dopo(&piano(&parole[i..].join(" ")), &INIZI).is_some()) {
+        return None;
+    }
+    let cosa = pulita(text.trim_matches([',', ':', ' ', '.', ';']).to_string());
+    (!cosa.is_empty()).then(|| crate::i18n::capital(&cosa))
+}
+/// «ricordami di …» is not part of it.
+fn pulita(mut cosa: String) -> String {
     for _ in 0..2 {
         let n = cosa.split_whitespace().count();
         if let Some(r) = dopo(&piano(&cosa), &PRIMA) {
@@ -107,7 +120,7 @@ pub fn leggi(text: &str) -> Option<Memo> {
             cosa = cosa.split_whitespace().skip(tolte).collect::<Vec<_>>().join(" ");
         }
     }
-    (!cosa.is_empty()).then(|| Memo { quando, cosa: crate::i18n::capital(&cosa) })
+    cosa
 }
 
 /// What people call a kind of work, and programs it is done with.
@@ -131,6 +144,13 @@ mod tests {
     use super::*;
     fn m(t: &str) -> Option<(Quando, String)> {
         leggi(t).map(|m| (m.quando, m.cosa))
+    }
+    #[test]
+    fn chiede_il_momento_che_manca() {
+        assert_eq!(senza_momento("Ricordami di chiamare Marco."), Some("Chiamare Marco".into()));
+        for t in ["ricordami", "quando piove, chiudi", "ricordami di uscire quando piove", "cosa ho domani?"] {
+            assert_eq!(senza_momento(t), None, "{t}");
+        }
     }
     #[test]
     fn capisce_i_momenti() {

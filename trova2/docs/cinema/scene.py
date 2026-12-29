@@ -65,6 +65,29 @@ wait 300
 to 0.62,0.78 600
 wait 500
 '''),
+ 'risposte': ('sera', dict(SCALE=4/3, sole=.68, MOUSE='0.62,0.6'), '''
+wait 500
+open assist
+wait 1100
+comp chiedi_cosa_ho_domani?
+wait 1400
+comp chiedi_cosa_ho_sabato?
+wait 1100
+comp chiedi_piove_domani?
+wait 1400
+comp chiedi_quanto_spazio_ho?
+wait 1400
+comp pensa
+wait 900
+comp detto
+wait 1200
+comp lunga
+wait 900
+comp
+wait 1200
+close
+wait 500
+'''),
  'apre': ('notte', dict(sole=.2, STAGE='tray-quick', OPEN='quick', MOUSE='0.22,0.8'), '''
 wait 500
 to Volume_di@0.93 600

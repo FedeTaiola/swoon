@@ -12,6 +12,7 @@ pub mod menu;
 pub mod power;
 pub mod puntini;
 pub mod quick;
+pub mod figure;
 pub mod risposte;
 pub mod saluti;
 pub mod speed;
@@ -22,6 +23,7 @@ pub mod start;
 pub mod switcher;
 pub mod trova;
 pub mod update;
+pub mod voce;
 pub mod welcome;
 pub mod widgets;
 pub mod words;
@@ -173,7 +175,11 @@ pub fn key(st: &State, w: &What) -> Key {
         ),
         // Another thing to say is another page: the words melt into each other.
         What::Assist(t) => match assist::topic(st, *t) {
-            Assist::Rest => (format!("assistRest{}", idea::current(st).map_or(String::new(), |i| i.id)), String::new()),
+            Assist::Rest => match st.comp.voce.as_ref().map(|v| v.fase) {
+                Some(crate::voce::Fase::Guasto(g)) => (format!("assistRest{g:?}"), String::new()),
+                Some(_) => ("assistRestvoce".into(), String::new()),
+                None => (format!("assistRest{}", idea::current(st).map_or(String::new(), |i| i.id)), String::new()),
+            },
             t => (format!("assist{t:?}"), String::new()),
         },
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
@@ -290,6 +296,8 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
+        What::Assist(_) if ui.st.comp.voce.is_none() => figure::body(ui),
+        What::Assist(_) => voce::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }

@@ -27,6 +27,7 @@ mod unfold;
 mod uia;
 mod update;
 mod views;
+mod voce;
 mod win;
 mod words;
 
@@ -98,6 +99,7 @@ fn main() {
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
         smooth_platform::parole::OPZIONE => smooth_platform::parole::scrivi(std::path::Path::new(arg(1))),
+        smooth_platform::detta::OPZIONE => smooth_platform::detta::servi(args.get(1).cloned()),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),
         other => {

@@ -306,6 +306,31 @@ pub fn sha256(b: &[u8]) -> String {
     let ok = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, b, &mut sum) }.is_ok();
     sum.iter().filter(|_| ok).map(|b| format!("{b:02x}")).collect()
 }
+/// The same of a file of any size.
+pub fn sha256_file(p: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    use windows::Win32::Security::Cryptography::*;
+    let mut f = std::fs::File::open(p).ok()?;
+    let mut h = BCRYPT_HASH_HANDLE::default();
+    unsafe { BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut h, None, None, 0).ok().ok()? };
+    let mut b = vec![0u8; 1 << 20];
+    let mut sum = [0u8; 32];
+    let fatto = loop {
+        match f.read(&mut b) {
+            Ok(0) => break unsafe { BCryptFinishHash(h, &mut sum, 0) }.is_ok(),
+            Ok(n) if unsafe { BCryptHashData(h, &b[..n], 0) }.is_ok() => {}
+            _ => break false,
+        }
+    };
+    let _ = unsafe { BCryptDestroyHash(h) };
+    fatto.then(|| sum.iter().map(|b| format!("{b:02x}")).collect())
+}
+/// How much is free where that folder is.
+pub fn free_bytes(p: &std::path::Path) -> Option<u64> {
+    let mut free = 0u64;
+    unsafe { windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(&HSTRING::from(p), Some(&mut free), None, None).ok()? };
+    Some(free)
+}
 pub fn file_stem(path: &str) -> String {
     std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -399,5 +424,9 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let p = std::env::temp_dir().join(format!("swoon-sha-{}", std::process::id()));
+        std::fs::write(&p, b"abc").unwrap();
+        assert_eq!(super::sha256_file(&p), Some(super::sha256(b"abc")));
+        let _ = std::fs::remove_file(p);
     }
 }

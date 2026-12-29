@@ -284,6 +284,7 @@ impl App {
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
+        self.comp_vicino();
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
@@ -844,7 +845,8 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
-            What::Assist(Assist::Rest) => Some(Field::Chiedi),
+            // While it listens there is none.
+            What::Assist(Assist::Rest) if self.st.comp.voce.is_none() => Some(Field::Chiedi),
             _ => None,
         }
     }
@@ -957,6 +959,8 @@ impl App {
         if self.shown.menu.is_some() {
             return;
         }
+        // Whoever types goes on by hand.
+        self.voce_lascia(true);
         if self.st.field.is_none() {
             self.set_field(self.home_field());
         }
@@ -1004,6 +1008,7 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
+            VK_ESCAPE if self.st.comp.voce.is_some() => return self.voce_lascia(false),
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
@@ -1018,6 +1023,7 @@ impl App {
                     }
                     Some(Field::Chiedi) if !self.st.draft(Field::Chiedi).is_empty() => {
                         self.st.drafts.remove(&Field::Chiedi);
+                        self.st.comp.tardi = None;
                         self.dirty |= topic::EDIT;
                     }
                     // Work goes on behind it.
@@ -1056,6 +1062,7 @@ impl App {
                 }
                 return;
             }
+            VK_RETURN if self.focus.is_none() && self.st.comp.voce.is_some() => return self.voce_invio(),
             VK_RETURN if self.focus.is_none() => {
                 if searching {
                     let hit = self.st.results.get(self.st.selected).cloned();
@@ -1273,6 +1280,7 @@ impl App {
             }
         }
         self.focus = f;
+        self.comp_vicino();
         if let Some((w, slot, p)) = f {
             if let Some(n) = self.index(w) {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.focus(cx, &s.what.clone(), Some(p)));
@@ -1372,7 +1380,14 @@ impl App {
         match k {
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
-            Key::Assist => toggle(self, What::Assist(Assist::Rest), false),
+            Key::Assist => {
+                self.later(crate::app::Tick::Tieni, crate::voce::TENUTA);
+                toggle(self, What::Assist(Assist::Rest), false)
+            }
+            Key::AssistUp => {
+                self.cancel(crate::app::Tick::Tieni);
+                self.voce_lasciata();
+            }
             Key::Clips => toggle(self, What::Clips, false),
             Key::Tools => self.tools(),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),

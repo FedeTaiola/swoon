@@ -1,4 +1,4 @@
-//! The words in a document, as Windows itself reads them for its search, and those that are spoken.
+//! The words in a document, as Windows itself reads them for its search.
 use std::path::Path;
 use windows::core::*;
 use windows::Win32::Foundation::{E_FAIL, E_NOINTERFACE, S_OK};
@@ -105,30 +105,6 @@ fn filtro(p: &Path) -> Result<String> {
     }
 }
 
-/// It does not listen yet.
-fn orecchio(lingua: &str) -> Result<windows::Media::SpeechRecognition::SpeechRecognizer> {
-    use windows::Media::SpeechRecognition::*;
-    // It wants `it-IT` where the interface only says `it`.
-    let lingua = SpeechRecognizer::SupportedTopicLanguages()?.into_iter().find(|l| l.LanguageTag().is_ok_and(|t| t.to_string().starts_with(lingua))).ok_or(Error::from(E_FAIL))?;
-    let r = SpeechRecognizer::Create(&lingua)?;
-    let regole = SpeechRecognitionTopicConstraint::Create(SpeechRecognitionScenario::Dictation, h!("chiedi"))?;
-    r.Constraints()?.Append(&regole)?;
-    if r.CompileConstraintsAsync()?.join()?.Status()? != SpeechRecognitionResultStatus::Success {
-        return Err(Error::from(E_FAIL));
-    }
-    Ok(r)
-}
-/// Listen to one sentence. Blocks until it is over. Fails where Windows has no speech or was not allowed to use it.
-/// shortcut: once begun it listens until there is silence, also when nobody wants to know any more.
-pub fn ascolta(lingua: &str) -> Result<String> {
-    use windows::Media::SpeechRecognition::*;
-    let detto = orecchio(lingua)?.RecognizeAsync()?.join()?;
-    match detto.Status()? {
-        SpeechRecognitionResultStatus::Success => Ok(detto.Text()?.to_string()),
-        _ => Err(Error::from(E_FAIL)),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,14 +114,5 @@ mod tests {
         std::fs::write(&p, "Uno \n\n  due\n").unwrap();
         assert_eq!(testo(&p).unwrap(), "Uno\ndue");
         let _ = std::fs::remove_file(p);
-    }
-    /// Whether this Windows has ears for us; nothing is recorded.
-    #[test]
-    #[ignore]
-    fn sa_ascoltare() {
-        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
-        for l in ["it-IT", "it"] {
-            println!("{l} {:?}", orecchio(l).map(|_| "pronto"));
-        }
     }
 }

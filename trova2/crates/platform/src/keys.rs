@@ -22,6 +22,8 @@ pub enum Key {
     Search,
     /// Win+C: the assistant.
     Assist,
+    /// Its C was let go.
+    AssistUp,
     /// Win+X: the tools of Windows.
     Tools,
     /// Win+V: what was copied.
@@ -81,6 +83,8 @@ struct Machine {
     alt_kept: bool,
     /// Windows does not know that Win is down, see `On::deaf`.
     hidden: bool,
+    /// Win+C is held.
+    assist: bool,
     down: [bool; 256],
     /// Keys whose press never got to Windows.
     eaten: [bool; 256],
@@ -90,6 +94,7 @@ impl Default for Machine {
         Self {
             win: false,
             by_hand: false,
+            assist: false,
             win_async: false,
             win_at: 0,
             used: false,
@@ -184,6 +189,12 @@ impl Machine {
         }
         let was = std::mem::replace(&mut self.down[i], down);
         let mut out = self.decide(vk, down, was, on, now);
+        if out.key == Some(Key::Assist) {
+            self.assist = true;
+        } else if vk == 0x43 && !down && std::mem::take(&mut self.assist) {
+            // Whether or not Win is still held.
+            out.key = Some(Key::AssistUp);
+        }
         if !down {
             out.swallow = std::mem::take(&mut self.eaten[i]);
         } else if !out.swallow {
@@ -337,12 +348,6 @@ fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
 pub fn paste() {
     unsafe {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
-    }
-}
-/// Win+H for the user: the dictation of Windows, into whatever field has the keyboard.
-pub fn dictate() {
-    unsafe {
-        SendInput(&[press(VK_LWIN, false), press(VK_H, false), press(VK_H, true), press(VK_LWIN, true)], size_of::<INPUT>() as i32);
     }
 }
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
@@ -572,7 +577,11 @@ mod tests {
         const C: u16 = 0x43;
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (C, true), (C, false), (LWIN, false)]);
         assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Assist) });
+        assert_eq!(v[2], Verdict { swallow: true, mask: false, key: Some(Key::AssistUp) });
         assert_eq!(v[3], Verdict { swallow: false, mask: true, key: None }, "start must not open afterwards");
+        // Win may go first; and a C alone is nothing.
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (C, true), (LWIN, false), (C, false), (C, true), (C, false)]);
+        assert_eq!((v[3].key, v[3].swallow, &v[4], &v[5]), (Some(Key::AssistUp), true, &Verdict::default(), &Verdict::default()));
         // Without the Windows key of ours it stays with Windows.
         let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(LWIN, true), (C, true), (C, false), (LWIN, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));

@@ -70,6 +70,10 @@ pub enum Tick {
     Files,
     Towns,
     Rescan,
+    /// Is anybody still speaking?
+    Voce,
+    /// Is Win+C still held?
+    Tieni,
     /// The next line of a song is sung.
     Words,
     Weather,
@@ -705,6 +709,8 @@ impl App {
             }
             Tick::Hop => self.hop(),
             Tick::Comp => self.comp_tick(),
+            Tick::Voce => self.voce_tick(),
+            Tick::Tieni => self.voce_tenuta(),
             Tick::Switcher => self.open_switcher(),
             Tick::Apps => {
                 self.apps_at = None;
@@ -2101,7 +2107,10 @@ impl App {
                     Assist::Rest => {
                         self.st.now = util::local_now();
                         self.screen_time();
-                        self.st.drafts.remove(&Field::Chiedi);
+                        // What was said or written and never sent is still there.
+                        if !self.st.draft(Field::Chiedi).is_empty() {
+                            self.set_field(Some(Field::Chiedi));
+                        }
                         self.comp_apre();
                         jobs::recent(&self.link);
                     }

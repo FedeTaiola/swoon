@@ -36,6 +36,8 @@ pub enum Mezzo {
     Azioni(Vec<(&'static str, String, Act)>),
     /// How far the work is.
     Avanzo,
+    /// An answer: its pictures, one below the other.
+    Figure(Vec<super::figure::Figura>),
 }
 /// Below the buttons.
 #[derive(Clone)]
@@ -44,6 +46,8 @@ pub enum Piede {
     /// Two things that were put together.
     Perche([(char, &'static str); 2]),
     Fonte(String),
+    /// Claude has said it. What «Copy» gives, unless a button does that already.
+    Claude(Option<String>),
 }
 
 const W: f32 = super::assist::W - 32.0;
@@ -67,6 +71,8 @@ pub fn mezzo_alto(_st: &State, sh: &Shared, i: &Idea) -> f32 {
         Mezzo::Controlli => 4.0 * RIGA + AIR,
         Mezzo::Azioni(v) => v.len() as f32 * (AZIONE + 6.0) + 4.0,
         Mezzo::Avanzo => 6.0 + 2.0 * AIR,
+        // `risposte::draw` lays them out.
+        Mezzo::Figure(_) => 0.0,
     }
 }
 pub fn piede_alto(i: &Idea) -> f32 {
@@ -76,7 +82,7 @@ pub fn piede_alto(i: &Idea) -> f32 {
 pub fn mezzo(ui: &mut Ui, mut a: Rect, i: &Idea) {
     let c = ui.c;
     match &i.mezzo {
-        Mezzo::Niente => {}
+        Mezzo::Niente | Mezzo::Figure(_) => {}
         Mezzo::Testo(t, demo) => {
             let r = a.cut_top(testo_alto(ui.p.shared(), t));
             ui.p.clip(r);
@@ -113,7 +119,7 @@ pub fn mezzo(ui: &mut Ui, mut a: Rect, i: &Idea) {
 pub fn piede(ui: &mut Ui, a: Rect, i: &Idea) {
     let c = ui.c;
     match &i.piede {
-        Piede::Niente => {}
+        Piede::Niente | Piede::Claude(_) => {}
         Piede::Fonte(t) => ui.text(t, rect(a.x, a.y, a.w, 18.0), 11.0, 400, c.dim),
         Piede::Perche(due) => {
             let mut r = rect(a.x, a.y, a.w, 18.0);
@@ -131,23 +137,41 @@ pub fn piede(ui: &mut Ui, a: Rect, i: &Idea) {
         }
     }
 }
-/// The field at the bottom of the first page.
+/// At the bottom of the first page: first one speaks, then one writes. At rest «Speak» is wide; as soon as somebody writes
+/// the field is, and the microphone stays beside it.
 pub fn campo(ui: &mut Ui, mut a: Rect) {
     a.cut_top(8.0);
     let mut r = a;
     let (c, on) = (ui.c, ui.st.field == Some(Field::Chiedi));
+    let scritto = !ui.st.draft(Field::Chiedi).trim().is_empty();
+    let parla = due("Parla", "Speak");
+    if !on && !scritto {
+        let q = r.cut_right(r.h);
+        r.cut_right(8.0);
+        ui.p.fill(r, 8.0, c.accent.alpha(0.14));
+        let w = ui.p.measure(parla, 13.0, 400) + 23.0;
+        let mut m = r.center(w, r.h);
+        ui.p.icon(g::MIC, m.cut_left(16.0), 14.0, c.accent);
+        m.cut_left(6.0);
+        ui.text(parla, m, 13.0, 400, c.accent);
+        ui.spot(r, parla, 8.0, Act::Comp(Cosa::Parla));
+        ui.p.fill(q, 8.0, c.well);
+        ui.p.icon(g::KEYBOARD, q, 15.0, c.dim);
+        ui.spot(q, due("Scrivi", "Write"), 8.0, Act::Field(Field::Chiedi));
+        return;
+    }
     ui.p.fill(r, 8.0, if on { c.raised } else { c.well });
-    let ascolta = ui.st.comp.carta.as_ref().is_some_and(|i| i.id == "ascolto");
-    let hint = if ascolta { due("Ti ascolto…", "I am listening…") } else { due("Chiedi o parla", "Ask or speak") };
-    let mic = r.cut_right(36.0);
+    if scritto {
+        let q = r.cut_right(34.0);
+        ui.icon_button(q.center(28.0, 28.0), g::CHECK, due("Chiedi", "Ask"), Act::Submit(Field::Chiedi));
+    }
+    let q = r.cut_right(if scritto { 28.0 } else { 34.0 });
+    ui.icon_button(q.center(28.0, 28.0), g::MIC, parla, Act::Comp(Cosa::Parla));
     let s = ui.spot(r, due("Chiedi all'assistente", "Ask the assistant"), 8.0, Act::Field(Field::Chiedi));
     s.role = Role::Field;
     s.glow = None;
     r.cut_left(12.0);
-    ui.edit(r, Field::Chiedi, hint, 12.5);
-    let scritto = !ui.st.draft(Field::Chiedi).trim().is_empty();
-    let (glyph, nome, act) = if scritto { (g::CHECK, due("Chiedi", "Ask"), Act::Submit(Field::Chiedi)) } else { (g::MIC, due("Parla", "Speak"), Act::Comp(Cosa::Parla)) };
-    ui.icon_button(mic.center(28.0, 28.0), glyph, nome, act);
+    ui.edit(r, Field::Chiedi, due("Scrivi qui", "Write here"), 12.5);
 }
 
 /// The little screen with its windows. When they are being put back they come in from its edges.

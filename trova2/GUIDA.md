@@ -37,20 +37,25 @@ Scritta leggendo il codice della 1.0.0. Ogni riga è una cosa da provare.
 **Tutte le app:** passa il mouse sulle lettere a destra, premi o trascina. Oppure frecce su e giù.
 
 ## Il companion
-Lo apri con un clic sul sole o con `Win+C`. Sotto c'è una riga: ci scrivi, o parli col microfono.
+Lo apri con un clic sul sole o con `Win+C`. Sotto c'è «Parla»: premi e di' quello che ti serve. Il mare segue la voce. Una domanda corta parte da sola, un discorso lungo lo rileggi prima. Per scrivere premi la tastierina o comincia a battere: quello che hai già detto resta lì. Oppure tieni premuto `Win+C`, parla e lascia.
+
+La prima volta scarica la voce: 497 MB, una volta sola. Poi capisce anche senza Internet, e quello che dici non esce dal PC finché non chiedi a Claude. Mentre ascolta usa circa 1 GB di memoria; due minuti dopo l'ultima parola lo libera.
 
 | Scrivi o di' | Risponde |
 |---|---|
-| `cosa ho domani?`, `ho lezioni lunedì?` | dal calendario |
+| `cosa ho domani?`, `ho palestra lunedì?` | dal calendario |
 | `quanto Chrome questa settimana?`, `quante ore al PC ieri?` | dal tempo di utilizzo |
 | `piove sabato?`, `serve l'ombrello stasera?` | dal meteo |
 | `quanto spazio ho?`, `quanto dura la batteria?`, `quanto Claude mi resta?` | dal PC |
 | `riassumi quello che ho copiato`, o altro | chiede a Claude, ma prima ti mostra che cosa esce dal PC |
 
+Mentre risponde c'è solo la risposta. Porta il mouse sul pannello: in alto compaiono la freccia per tornare indietro e il microfono per chiedere ancora; va bene anche `Esc`, o cominciare a scrivere. Premi un giorno per vedere impegni o pioggia di quel giorno, premi la domanda per correggerla.
+
 **Ricordamelo quando…** Non serve un'ora, basta un momento:
 - `quando apro Word, salva una copia`
 - `quando torno a casa, chiama Marco` (la prima volta ti chiede qual è il Wi-Fi di casa)
 - `quando attacco il caricatore, …` e `quando torno al PC, …`
+- `ricordami di chiamare Marco`, senza momento: ti chiede quando
 
 **Trascinaci un file:**
 | File | Cosa ti propone |

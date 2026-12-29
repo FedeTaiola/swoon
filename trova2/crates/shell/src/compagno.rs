@@ -5,7 +5,7 @@ use crate::app::{App, Tick};
 use crate::jobs::Msg;
 use crate::state::*;
 use crate::ui::{bytes, g};
-use crate::views::carta::{Mezzo, Piede};
+use crate::views::carta::Mezzo;
 use crate::views::idea::{self, Idea};
 use crate::views::{risposte, sapevi, topic, trova::due};
 use serde::{Deserialize, Serialize};
@@ -101,6 +101,14 @@ pub struct Compagno {
     pub mic: Option<bool>,
     pub sentito: bool,
     ascolta: bool,
+    /// Somebody is speaking to it, or was just now; it stands before everything else.
+    pub voce: Option<crate::voce::Ascolto>,
+    /// The turn before, whose last words may still come.
+    pub tardi: Option<crate::voce::Tardi>,
+    /// What was asked last, as long as its answer is there.
+    pub domanda: Option<String>,
+    /// The pointer or the keyboard is on its page.
+    pub vicino: bool,
     /// Since when something is being shown.
     pub mostra: Option<Instant>,
     /// How far the work is, 0–1.
@@ -130,6 +138,10 @@ impl Default for Compagno {
             mic: None,
             sentito: false,
             ascolta: false,
+            voce: None,
+            tardi: None,
+            domanda: None,
+            vicino: false,
             mostra: None,
             avanzo: Animated::new(0.0),
             file: vec![],
@@ -194,7 +206,27 @@ pub enum Cosa {
     Casa(bool),
     /// The question, and a text that goes with it.
     Claude(String, Option<String>),
+    /// It listens; what is written already stays before what is said.
     Parla,
+    /// Fetch what it needs for that.
+    Scarica,
+    /// That was all.
+    Fatto,
+    /// Read again and found good.
+    Manda,
+    /// The words go into the field: that is all, or to go on by hand.
+    Annulla,
+    Scrivi,
+    /// The question above the answer.
+    Ridomanda,
+    /// Ask this, as if it had been written.
+    Chiedi(String),
+    /// The same question for another day.
+    Giorno(smooth_core::chiedi::Domanda),
+    /// The moment that was missing, and what for.
+    Ricorda(Quando, String),
+    /// Not that one after all.
+    Dimentica(Memo),
     File(Azione),
     Ciak,
     Fine,
@@ -204,9 +236,12 @@ pub enum Cosa {
 /// What comes back from other threads. The number is that of `converti::nuovo_turno`.
 pub enum Novita {
     Riavvio(bool),
-    Claude(u32, Option<String>),
-    Voce(u32, Option<String>),
-    Mic(Option<[f32; os::audio::BANDS]>),
+    /// The answer, or the question again.
+    Claude(u32, Result<String, (String, Option<String>)>),
+    Voce(u32, crate::voce::Voce),
+    /// The engine is there, or why not.
+    Scaricata(u32, Result<(), os::detta::Intoppo>),
+    Mic(Result<[f32; os::audio::BANDS], os::audio::Sordo>),
     /// So heavy are the files, and so heavy would the light film be.
     Stima(u32, u64, Option<u64>),
     Avanza(u32, f32),
@@ -409,8 +444,8 @@ fn carta_file(file: &[String], peso: u64, stima: Option<u64>, claude: bool) -> I
 fn qui() -> Idea {
     Idea { id: "qui".into(), title: due("Lascialo cadere qui", "Drop it here").into(), sub: due("Video, foto o documenti", "Films, pictures or documents").into(), ..Default::default() }
 }
-fn detto(id: &str, title: &str, sub: &str) -> Idea {
-    Idea { id: id.into(), title: title.into(), sub: sub.into(), no: Some(risposte::altro()), ..Default::default() }
+pub fn detto(id: &str, title: &str, sub: &str) -> Idea {
+    Idea { id: id.into(), title: title.into(), sub: sub.into(), no: Some(risposte::niente()), ..Default::default() }
 }
 
 /// What the pill has to say: once, until it was seen.
@@ -430,9 +465,26 @@ impl App {
         self.unsaved.comp = true;
         self.after(Tick::Save, 2000);
     }
-    fn carta(&mut self, c: Option<Idea>) {
+    pub fn carta(&mut self, c: Option<Idea>) {
+        if c.is_none() {
+            self.st.comp.domanda = None;
+        }
+        // Something else is to be seen, such as a file that was dropped.
+        self.voce_tieni();
         self.st.comp.carta = c;
         self.dirty |= topic::PILL;
+        if self.st.comp.carta.is_some() {
+            self.mostra();
+        }
+    }
+    /// The signs in the sky of an answer are there while somebody is near.
+    pub fn comp_vicino(&mut self) {
+        use crate::overlay::Slot;
+        let qui = self.st.comp.carta.is_some() && self.parla() && (matches!(self.hover, Some((_, Slot::Sheet, _))) || matches!(self.focus, Some((_, Slot::Sheet, _))));
+        if self.st.comp.vicino != qui {
+            self.st.comp.vicino = qui;
+            self.dirty |= topic::PILL;
+        }
     }
     /// Is its first page on show?
     fn parla(&self) -> bool {
@@ -440,6 +492,7 @@ impl App {
     }
     /// Before every painting: what the pill has to say, and whether the microphone is of interest.
     pub fn comp_guarda(&mut self) {
+        self.comp_vicino();
         let idea = idea::current(&self.st);
         let visto = self.parla();
         let c = &mut self.st.comp;
@@ -451,7 +504,8 @@ impl App {
             self.st.comp.forte = forte;
             self.dirty |= topic::PILL;
         }
-        let ascolta = visto && idea.is_some_and(|i| matches!(i.mezzo, Mezzo::Controlli));
+        let voce = self.voce_ascolta();
+        let ascolta = visto && (voce || self.st.comp.voce.is_none() && idea.is_some_and(|i| matches!(i.mezzo, Mezzo::Controlli)));
         if self.st.comp.ascolta != ascolta {
             self.st.comp.ascolta = ascolta;
             if ascolta {
@@ -482,6 +536,8 @@ impl App {
     }
     /// A panel closes: what was said there is said.
     pub fn comp_chiude(&mut self) {
+        self.voce_lascia(false);
+        self.st.comp.domanda = None;
         if !self.lavora() {
             if self.st.comp.carta.take().is_some() {
                 converti::nuovo_turno();
@@ -506,7 +562,7 @@ impl App {
         }
         let c = &self.st.comp;
         // The last picture of it is painted too.
-        let muove = c.mostra.is_some_and(|t| t.elapsed() < MOSTRA) || !c.avanzo.settled(Instant::now());
+        let muove = c.mostra.is_some_and(|t| t.elapsed() < MOSTRA) || !c.avanzo.settled(Instant::now()) || c.voce.as_ref().is_some_and(|v| !v.nate.settled(Instant::now())) || self.st.look.animations && c.carta.as_ref().is_some_and(|c| c.attende());
         if muove && self.panel().is_some() {
             self.after(Tick::Comp, 16);
         }
@@ -558,6 +614,7 @@ impl App {
     pub fn comp_schermo(&mut self, acceso: bool) {
         if !acceso {
             self.st.comp.via = true;
+            self.voce_lascia(false);
             self.guarda_finestre();
             self.lascia_scena();
         } else if self.st.comp.via {
@@ -786,10 +843,12 @@ impl App {
             }
         });
         self.st.comp.file = file;
+        self.st.comp.domanda = None;
         self.carta(Some(c));
     }
     pub fn comp_sopra(&mut self) {
         self.st.claude_there = crate::claude::there();
+        self.st.comp.domanda = None;
         self.carta(Some(qui()));
     }
     fn su_file(&mut self, a: Azione) {
@@ -863,19 +922,13 @@ impl App {
         if text.is_empty() {
             return;
         }
+        self.st.comp.tardi = None;
         let c = if quando::chiede(text) {
             match quando::leggi(text) {
                 Some(m) => {
-                    let d = quando_detto(&m.quando);
-                    let c = Idea { mood: Mood::Hello, ..detto("tengo a mente", due("Ci penso io", "Leave it to me"), &format!("{d}: {}", m.cosa)) };
-                    if m.quando == Quando::Casa {
-                        // Being at home now is no arrival.
-                        self.st.comp.mem.casa_vista = util::local_now();
-                    }
-                    self.st.comp.mem.memo.push(m);
-                    self.ricorda();
-                    casa(&self.st).unwrap_or(c)
+                    self.tieni_a_mente(m)
                 }
+                None if quando::senza_momento(text).is_some() => risposte::che_momento(&quando::senza_momento(text).unwrap()),
                 None => Idea {
                     mezzo: Mezzo::Testo(due("Per esempio:\nquando apro Word, …\nquando torno a casa, …\nquando attacco il caricatore, …\nquando torno al PC, …", "For example:\nwhen I open Word, …\nwhen I get home, …\nwhen I plug in the charger, …\nwhen I am back at the PC, …").into(), None),
                     ..detto("quando?", due("Quando te lo dico?", "When shall I say so?"), due("Mi serve un momento del PC", "I need a moment of this PC"))
@@ -887,15 +940,32 @@ impl App {
                 self.st.asking_claude = true;
                 crate::jobs::claude(&self.link);
             }
-            domanda.and_then(|d| risposte::risposta(&self.st, &d)).unwrap_or_else(|| self.altrimenti(text))
+            match domanda.as_ref().and_then(|d| risposte::risposta(&self.st, d)) {
+                Some(c) => c,
+                None if self.st.asking_claude && domanda == Some(smooth_core::chiedi::Domanda::Claude) => risposte::guarda(),
+                None => self.altrimenti(text),
+            }
         };
         self.carta(Some(c));
+        self.st.comp.domanda = Some(text.into());
+        // Whoever goes on writing gets it back with the first letter.
+        self.set_field(None);
+    }
+    /// It is remembered from now on. Returns what there is to say about it.
+    fn tieni_a_mente(&mut self, m: Memo) -> Idea {
+        let c = risposte::promemoria(&self.st, &m);
+        if m.quando == Quando::Casa {
+            // Being at home now is no arrival.
+            self.st.comp.mem.casa_vista = util::local_now();
+        }
+        self.st.comp.mem.memo.push(m);
+        self.ricorda();
+        casa(&self.st).unwrap_or(c)
     }
     /// What this computer cannot answer.
     fn altrimenti(&self, text: &str) -> Idea {
         if !self.st.claude_there {
-            let so = due("Impegni, tempo al PC, spazio, batteria, meteo.", "Your calendar, screen time, room on the disk, battery, weather.");
-            return Idea { mezzo: Mezzo::Testo(so.into(), None), ..detto("non so", due("Questa non la so", "I do not know that one"), due("Qui so rispondere su:", "Here is what I know about:")) };
+            return risposte::non_so();
         }
         let nomina = ["copiato", "copiata", "copiati", "appunti", "copied", "clipboard"];
         if !quando::piano(text).split(' ').any(|w| nomina.contains(&w)) {
@@ -903,23 +973,8 @@ impl App {
         }
         match os::clipboard::read(0) {
             Some(os::clipboard::Clip::Text(t)) => risposte::chiede_claude(text, Some(t.chars().take(os::parole::MOLTO).collect())),
-            _ => detto("niente testo", due("Non c'è testo copiato", "No text was copied"), due("Copialo e chiedimelo di nuovo", "Copy it and ask me again")),
+            _ => risposte::niente_testo(text),
         }
-    }
-    fn parola(&mut self) {
-        let turno = converti::nuovo_turno();
-        self.set_field(None);
-        self.carta(Some(Idea {
-            id: "ascolto".into(),
-            title: due("Ti ascolto", "I am listening").into(),
-            sub: due("Di' pure", "Go ahead").into(),
-            piede: Piede::Fonte(due("La voce la scrive Windows, via Internet", "Windows writes it down, over the Internet").into()),
-            no: Some((due("Basta", "Stop"), Act::Comp(Cosa::Lascia))),
-            mood: Mood::Pensa,
-            ..Default::default()
-        }));
-        let link = self.link.clone();
-        util::thread("speech", move || link.send(Msg::Comp(Novita::Voce(turno, os::parole::ascolta(smooth_core::i18n::tag()).ok()))));
     }
 
     /// Something on the page was pressed.
@@ -939,12 +994,11 @@ impl App {
             }
             Cosa::Presa(t, evento) => {
                 let quale = idea::idea(&self.st).map(|i| i.id);
-                self.st.comp.mem.memo.push(Memo { quando: Quando::Alle(t), cosa: due("Attacca il caricatore: {}", "Plug in the charger: {}").replace("{}", &evento) });
-                self.ricorda();
+                let c = self.tieni_a_mente(Memo { quando: Quando::Alle(t), cosa: due("Attacca il caricatore: {}", "Plug in the charger: {}").replace("{}", &evento) });
                 if let Some(id) = quale {
                     self.act(Act::NotNow(id), at);
                 }
-                self.carta(Some(Idea { mood: Mood::Hello, ..detto("tengo a mente", due("Ci penso io", "Leave it to me"), &due("Te lo ricordo alle {}", "I will say so at {}").replace("{}", &self.st.clock(minutes(t)))) }));
+                self.carta(Some(c));
             }
             Cosa::Togli(true) => {
                 self.st.comp.mem.memo.clear();
@@ -976,26 +1030,44 @@ impl App {
                     self.st.comp.mem.altrove.push(nome);
                 }
                 self.ricorda();
-                let sub = if si { due("Te lo dico quando ci torni", "I will tell you when you are back") } else { due("Te lo richiedo su un altro Wi-Fi", "I will ask again on another Wi-Fi") };
-                self.carta(Some(Idea { mood: Mood::Hello, ..detto("tengo a mente", due("Ci penso io", "Leave it to me"), sub) }));
+                let memo = self.st.comp.mem.memo.iter().rfind(|m| m.quando == Quando::Casa).filter(|_| si);
+                let c = memo.map_or_else(|| detto("tengo a mente", due("Va bene", "All right"), due("Te lo richiedo su un altro Wi-Fi", "I will ask again on another Wi-Fi")), |m| risposte::promemoria(&self.st, m));
+                self.carta(Some(Idea { mood: Mood::Hello, ..c }));
             }
             Cosa::Claude(domanda, testo) => {
                 let turno = converti::nuovo_turno();
-                self.carta(Some(Idea {
-                    id: "pensa".into(),
-                    title: due("Ci penso…", "Thinking…").into(),
-                    sub: domanda.clone(),
-                    no: Some((due("Ferma", "Stop"), Act::Comp(Cosa::Lascia))),
-                    mood: Mood::Pensa,
-                    ..Default::default()
-                }));
+                self.carta(Some(risposte::pensa()));
                 let link = self.link.clone();
                 util::thread("claude", move || {
                     let r = crate::claude::chiedi(&domanda, testo.as_deref(), || converti::vale(turno));
-                    link.send(Msg::Comp(Novita::Claude(turno, r)));
+                    link.send(Msg::Comp(Novita::Claude(turno, r.ok_or((domanda, testo)))));
                 });
             }
-            Cosa::Parla => self.parola(),
+            Cosa::Parla => self.voce_parla(),
+            Cosa::Scarica => self.voce_scarica(),
+            Cosa::Fatto => self.voce_finisce(true),
+            Cosa::Manda => self.voce_manda(),
+            Cosa::Annulla => self.voce_lascia(false),
+            Cosa::Scrivi => self.voce_lascia(true),
+            Cosa::Ridomanda => self.voce_domanda(),
+            Cosa::Chiedi(t) => self.comp_chiede(&t),
+            Cosa::Giorno(d) => {
+                if let Some(c) = risposte::risposta(&self.st, &d) {
+                    self.carta(Some(c));
+                }
+            }
+            Cosa::Ricorda(quando, cosa) => {
+                let c = self.tieni_a_mente(Memo { quando, cosa });
+                self.carta(Some(c));
+            }
+            Cosa::Dimentica(m) => {
+                let v = &mut self.st.comp.mem.memo;
+                if let Some(i) = v.iter().rposition(|x| *x == m) {
+                    v.remove(i);
+                    self.ricorda();
+                }
+                self.carta(None);
+            }
             Cosa::File(a) => self.su_file(a),
             Cosa::Ciak => {
                 let c = &mut self.st.comp;
@@ -1019,42 +1091,28 @@ impl App {
                 }
             }
             Novita::Claude(t, r) if vale(t) => {
-                let c = match r {
-                    Some(r) => Idea {
-                        id: "claude".into(),
-                        title: due("In breve", "In short").into(),
-                        sub: due("Risposta di Claude", "Answer of Claude").into(),
-                        yes: (due("Copia", "Copy"), Act::Copy(r.clone())),
-                        no: Some(risposte::altro()),
-                        mezzo: Mezzo::Testo(r, None),
-                        piede: Piede::Fonte(due("Può sbagliare", "It can be wrong").into()),
-                        ..Default::default()
-                    },
-                    None => Idea { mood: Mood::No, ..detto("claude no", due("Claude non risponde", "Claude does not answer"), due("Riprova tra poco", "Try again in a while")) },
-                };
+                let c = r.map_or_else(|(d, t)| risposte::claude_tace(d, t), |r| risposte::di_claude(&r));
                 self.carta(Some(c));
             }
-            Novita::Voce(t, r) if vale(t) => match r.map(|s| s.trim().trim_end_matches('.').to_string()).filter(|s| !s.is_empty()) {
-                Some(s) => self.comp_chiede(&s),
-                None => {
-                    // Then the dictation of Windows writes into the field.
-                    self.carta(None);
-                    self.set_field(Some(Field::Chiedi));
-                    os::keys::dictate();
-                }
-            },
+            Novita::Voce(t, v) => self.voce_msg(t, v),
+            Novita::Scaricata(t, r) if vale(t) => self.voce_scaricata(r),
             Novita::Mic(v) => {
                 let c = &mut self.st.comp;
-                let (mic, sentito) = (Some(v.is_some()), c.sentito || v.is_some_and(|v| v.iter().any(|b| *b > 0.3)));
                 if !c.ascolta {
                     return;
                 }
-                if (c.mic, c.sentito) != (mic, sentito) {
-                    (c.mic, c.sentito) = (mic, sentito);
-                    self.dirty |= topic::PILL;
+                let livelli = v.unwrap_or_default();
+                if c.voce.is_some() {
+                    self.voce_mic(v);
+                } else if v != Err(os::audio::Sordo::Muto) {
+                    let (mic, sentito) = (Some(v.is_ok()), c.sentito || livelli.iter().any(|b| *b > 0.3));
+                    if (c.mic, c.sentito) != (mic, sentito) {
+                        (c.mic, c.sentito) = (mic, sentito);
+                        self.dirty |= topic::PILL;
+                    }
                 }
-                for s in &self.screens {
-                    s.sente(&v.unwrap_or_default(), Duration::from_millis(60));
+                for s in &mut self.screens {
+                    s.sente(&livelli, Duration::from_millis(60));
                 }
             }
             Novita::Stima(t, peso, b) if vale(t) => {
@@ -1101,7 +1159,7 @@ impl App {
         }
     }
     /// On the page if that is open, or else in the pill.
-    fn risultato(&mut self, c: Idea) {
+    pub fn risultato(&mut self, c: Idea) {
         if self.parla() {
             self.carta(Some(c));
         } else {
@@ -1112,9 +1170,13 @@ impl App {
     }
     /// The answer about Claude's limits has come in after the question.
     pub fn comp_uso(&mut self) {
-        if self.st.comp.carta.as_ref().is_some_and(|c| c.id == "risposta" && c.piede_claude()) {
-            let c = risposte::risposta(&self.st, &smooth_core::chiedi::Domanda::Claude);
-            self.carta(c);
+        let c = &self.st.comp;
+        let sua = c.carta.as_ref().is_some_and(|c| c.id == "risposta") && c.domanda.as_ref().is_some_and(|t| smooth_core::chiedi::leggi(t, self.st.today()) == Some(smooth_core::chiedi::Domanda::Claude));
+        if sua {
+            let c = risposte::risposta(&self.st, &smooth_core::chiedi::Domanda::Claude).unwrap_or_else(|| Idea { mood: Mood::No, ..detto("risposta", due("Non riesco a saperlo", "I cannot find out"), due("Claude Code non risponde", "Claude Code does not answer")) });
+            // It is the same page, with its numbers.
+            self.st.comp.carta = Some(c);
+            self.mostra();
         }
     }
     /// What was done, as far as a hidden function would have helped with it.
@@ -1134,8 +1196,9 @@ impl App {
     }
 }
 impl Idea {
-    fn piede_claude(&self) -> bool {
-        matches!(&self.piede, Piede::Fonte(f) if f.contains("Claude"))
+    /// It waits for somebody else.
+    fn attende(&self) -> bool {
+        matches!(&self.mezzo, Mezzo::Figure(v) if matches!(v[..], [crate::views::figure::Figura::Attesa]))
     }
 }
 const ESPLORA: &str = "Microsoft.Windows.Explorer";
@@ -1145,7 +1208,7 @@ fn chiusa() -> String {
     let h = os::wins::foreground();
     util::process_path(os::wins::pid(util::hwnd(h))).map_or(String::new(), |p| util::file_stem(&p).to_lowercase())
 }
-fn quando_detto(q: &Quando) -> String {
+pub fn quando_detto(q: &Quando) -> String {
     match q {
         Quando::Apro(a) => due("Quando apri {}", "When you open {}").replace("{}", &capital(a)),
         Quando::Casa => due("Quando torni a casa", "When you get home").into(),
@@ -1172,6 +1235,23 @@ pub fn finta(st: &mut State, quale: &str) -> Option<()> {
     let ora = st.now;
     if matches!(quale, "scena" | "sapevi" | "ciak") {
         (st.events, st.own) = (vec![], vec![]);
+    }
+    // `--render "assist-chiedi piove sabato?"`: whatever is asked, from made-up data.
+    if let Some(testo) = quale.strip_prefix("chiedi ") {
+        let oggi = st.today();
+        let e = |g: i64, da: i64, a: i64, title: &str, place: &str| smooth_core::ics::Event { title: title.into(), place: place.into(), start: oggi.add(g).at(da as _), end: oggi.add(g).at(a as _), ..Default::default() };
+        st.own.clear();
+        st.events = vec![e(1, 510, 630, "Analisi 2", "Aula B2"), e(1, 660, 780, "Fisica", "Aula N1"), e(1, 1080, 1170, "Palestra", ""), e(1, 1230, 1380, "Cena con Marco", "Centro"), e(2, 600, 660, "Dentista", "")];
+        st.battery = Some(os::power::Battery { percent: 64, charging: false, plugged: false, saver: false, minutes: Some(190) });
+        st.disk.get_or_insert((88 << 30, 476 << 30));
+        st.names.insert("dv".into(), "DaVinci Resolve".into());
+        for (g, s) in [(0, 5400), (-1, 9000), (-2, 3600), (-7, 3600), (-8, 5400), (-9, 1800)] {
+            st.screen.add(oggi.add(g), "dv", s);
+        }
+        let d = smooth_core::chiedi::leggi(testo, oggi)?;
+        st.comp.carta = Some(risposte::risposta(st, &d)?);
+        st.comp.domanda = Some(testo.into());
+        return Some(());
     }
     let carta = match quale {
         "puntini" | "pioggia" | "riavvio" => {
@@ -1211,7 +1291,7 @@ pub fn finta(st: &mut State, quale: &str) -> Option<()> {
         }
         "promemoria" => {
             st.comp.mem.memo = vec![Memo { quando: Quando::Casa, cosa: "Chiama Olek".into() }];
-            Idea { mood: Mood::Hello, ..detto("tengo a mente", due("Ci penso io", "Leave it to me"), "Quando torni a casa: Chiama Olek") }
+            risposte::promemoria(st, &st.comp.mem.memo[0])
         }
         "casa" => {
             st.comp.mem.memo = vec![Memo { quando: Quando::Casa, cosa: "Chiama Olek".into() }];
@@ -1219,9 +1299,47 @@ pub fn finta(st: &mut State, quale: &str) -> Option<()> {
         }
         "risposta" => {
             st.own = vec![smooth_core::store::OwnEvent { title: "Lezione".into(), start: st.today().add(1).at(510) }, smooth_core::store::OwnEvent { title: "Concerto".into(), start: st.today().add(1).at(1080) }];
-            risposte::risposta(st, &smooth_core::chiedi::Domanda::Impegni(st.today().add(1)))?
+            risposte::risposta(st, &smooth_core::chiedi::Domanda::Impegni(st.today().add(1), None))?
         }
         "claude" => risposte::chiede_claude("Riassumi quello che ho copiato", Some("Ciao, la riunione di mercoledì passa a giovedì alle 17, stessa aula. Porta le stampe.".into())),
+        "detto" => {
+            st.comp.domanda = Some("Come funzionano i computer quantistici?".into());
+            risposte::di_claude("Provano molte strade insieme.\n\nI computer quantistici usano i qubit, che possono tenere più stati alla volta. Per alcuni problemi, come simulare molecole, questo fa provare molte strade insieme.\n\nPer il lavoro di ogni giorno non sono più veloci di un PC, e oggi sbagliano ancora spesso.")
+        }
+        "lunga" => risposte::di_claude(&format!("La fotosintesi trasforma la luce in zucchero.\n\n{}", "Le foglie prendono la luce con la clorofilla, l'acqua dalle radici e l'anidride carbonica dall'aria. Ne fanno zucchero e ossigeno.\n\n".repeat(5))),
+        "campi" => {
+            st.comp.domanda = Some("Riassumi quello che ho copiato".into());
+            risposte::di_claude("La riunione passa a giovedì.\n\nQuando: giovedì alle 17\nDove: stessa aula\nPorta: le stampe")
+        }
+        "foglio" => {
+            st.comp.domanda = Some("Rispondi che arrivo tardi".into());
+            risposte::di_claude("Ecco una risposta gentile.\n\n<foglio>Ciao, grazie dell'avviso. Giovedì arrivo dieci minuti dopo le 17, porto io le stampe.</foglio>")
+        }
+        "lettera" => risposte::di_claude(&format!("Ecco la lettera.\n\n<foglio>Gentile professore,\n\n{}\n\nCordiali saluti</foglio>", "le scrivo per chiedere un rinvio della consegna di fisica, perché il laboratorio è rimasto chiuso. ".repeat(4))),
+        "pensa" => {
+            (st.comp.domanda, st.comp.mostra) = (Some("Perché il cielo è blu?".into()), Some(Instant::now()));
+            risposte::pensa()
+        }
+        "tace" => {
+            st.comp.domanda = Some("Perché il cielo è blu?".into());
+            risposte::claude_tace(String::new(), None)
+        }
+        "vuoto" => {
+            st.comp.domanda = Some("Riassumi quello che ho copiato".into());
+            risposte::niente_testo("")
+        }
+        "nonso" => {
+            st.comp.domanda = Some("Perché il cielo è blu?".into());
+            risposte::non_so()
+        }
+        "momento" => {
+            st.comp.domanda = Some("Ricordami di chiamare Marco".into());
+            risposte::che_momento("Chiamare Marco")
+        }
+        "vicino" => {
+            (st.comp.vicino, st.comp.domanda) = (true, Some("Quanto spazio ho?".into()));
+            risposte::risposta(st, &smooth_core::chiedi::Domanda::Spazio(false))?
+        }
         "file" => carta_file(&video, 440_000_000, Some(62_000_000), true),
         "lavoro" => {
             st.comp.avanzo = Animated::new(0.62);

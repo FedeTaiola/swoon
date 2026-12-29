@@ -843,9 +843,10 @@ impl Overlay {
         }
     }
     /// The same for the panel, which listens to the microphone.
-    pub fn sente(&self, v: &[f32; 5], time: Duration) {
-        if let Some(s) = &self.sheet {
+    pub fn sente(&mut self, v: &[f32; 5], time: Duration) {
+        if let Some(s) = &mut self.pop {
             s.page.levels(v, time);
+            s.page.voce(v.iter().copied().fold(0.0, f32::max));
         }
     }
     pub fn has_wave(&self) -> bool {

@@ -30,6 +30,27 @@ pub enum Mood {
     Pensa,
     /// So many minutes until something begins: they stand in a big sun.
     Soon(u8),
+    /// It hears somebody speak: the sun comes up, and the waves go as high as the voice (`Sea::voce`).
+    Ascolta,
+    /// The same, but the time is nearly up: the sun goes down to the water.
+    Cala,
+    /// The microphone gives nothing at all: a flat sea.
+    Piatta,
+}
+/// How long the sun goes down.
+pub const CALA: Duration = Duration::from_secs(30);
+/// Around which height each wave swells, in 240ths, and how high it is in silence and with a loud voice.
+const SPECCHIO: [f32; 2] = [130.0, 170.0];
+const ONDA: [(f32, f32); 2] = [(0.5, 1.6), (0.75, 1.3)];
+const PIATTA: f32 = 0.3;
+/// How far they reach down below what is seen, so that nothing shows under a flat sea.
+const FONDO: f32 = 3.0 * OVER;
+fn onda(i: usize, level: f32) -> f32 {
+    ONDA[i].0 + (ONDA[i].1 - ONDA[i].0) * level.clamp(0.0, 1.0)
+}
+/// Up at once with the voice, down slowly in the silence.
+fn verso(da: f32, a: f32) -> Spring {
+    Spring::new(if a > da { 24.0 } else { 7.0 }, 1.0)
 }
 
 type Point = (f32, f32);
@@ -85,6 +106,9 @@ fn land(d: &[Point], k: f32) -> String {
 const CORNER: f32 = 28.0;
 /// How much the sun comes up when the pointer does.
 const UP: f32 = 20.0;
+/// Where the head of a panel is low, its sea begins above the glass: the sun comes down so far into what is seen, and is so small.
+const GIU: f32 = 36.0;
+const PICCOLO: f32 = 0.73;
 /// First one sees the mark, then what it does.
 const WAIT: Duration = Duration::from_millis(280);
 /// How far the waves reach over the circle, for when they move.
@@ -107,15 +131,17 @@ fn minutes(p: &Painter, s: &Scene, k: f32, at: Point, n: u8) {
 /// One wave with what is below it, wider than what is seen.
 fn wave(p: &Painter, s: &Scene, k: f32, at: Point, white: bool) {
     let d = s.waves[white as usize];
-    let (from, to, deep) = (d[0].0 * k, d[d.len() - 1].0 * k, 330.0 * k);
+    let (from, to, deep) = (d[0].0 * k, d[d.len() - 1].0 * k, (300.0 + FONDO) * k);
     p.vector(&format!("{} L{to:.2},{deep:.2} L{from:.2},{deep:.2} Z", line(d, k)), at, None, if white { Color::WHITE } else { AZZURRO });
 }
 
-/// The mark at rest in that mood.
+/// The mark at rest in that mood. A wide one that begins above its glass is low (`Sea::basso`).
 pub fn still(p: &Painter, r: Rect, mood: Mood) {
     if r.w > r.h {
         // Its lower corners are cut off, or they would be round too.
-        let shape = land(WIDE.shore.unwrap(), r.h / 240.0);
+        let k = r.h / 240.0;
+        let d: Vec<Point> = WIDE.shore.unwrap().iter().map(|(x, y)| (x + r.x / k, y + r.y / k)).collect();
+        let shape = land(&d, k);
         p.inside_path(r, &shape, || picture(p, r, rect(r.x, r.y, r.w, r.h + CORNER), CORNER, mood));
     } else {
         picture(p, r, r, r.w / 2.0, mood);
@@ -123,6 +149,7 @@ pub fn still(p: &Painter, r: Rect, mood: Mood) {
 }
 fn picture(p: &Painter, r: Rect, shape: Rect, q: f32, mood: Mood) {
     let (s, k, at) = (scene(r.w, r.h), r.h / 240.0, (r.x, r.y));
+    let sotto = if mood == Mood::Cala { 37.0 } else { 0.0 };
     if mood == Mood::Happy {
         p.fill(shape, q, CELESTE);
     } else {
@@ -132,7 +159,10 @@ fn picture(p: &Painter, r: Rect, shape: Rect, q: f32, mood: Mood) {
         match mood {
             Mood::Happy => eyes(p, s, k, at),
             Mood::Soon(_) => {}
-            _ => p.circle(r.x + s.sun.0 * k, r.y + s.sun.1 * k, s.sun.2 * k, ARANCIO),
+            _ => {
+                let (giu, q) = if r.y < 0.0 { (GIU, PICCOLO) } else { (0.0, 1.0) };
+                p.circle(r.x + s.sun.0 * k, r.y + (s.sun.1 + sotto + giu) * k, s.sun.2 * q * k, ARANCIO)
+            }
         }
         wave(p, s, k, at, false);
         wave(p, s, k, at, true);
@@ -146,6 +176,9 @@ fn picture(p: &Painter, r: Rect, shape: Rect, q: f32, mood: Mood) {
 pub struct Sea {
     pub root: ContainerVisual,
     day: Layer,
+    /// Suns and eyes; what they do they do in here.
+    astri: ContainerVisual,
+    low: bool,
     suns: [Layer; 2],
     eyes: Layer,
     waves: [Layer; 2],
@@ -156,6 +189,10 @@ pub struct Sea {
     mood: Mood,
     /// The pointer is there.
     up: bool,
+    /// How loud the voice was, and how far it has carried the waves.
+    level: f32,
+    corsa: f32,
+    moving: bool,
 }
 
 impl Sea {
@@ -198,11 +235,21 @@ impl Sea {
         let suns = [sun()?, sun()?];
         let eyes = layer(w, h, &|p| eyes(p, s, k, (0.0, 0.0)))?;
         let sea = |white| -> Result<Layer> {
-            let l = layer(w + 2.0 * OVER * k, h + 2.0 * OVER * k, &|p| wave(p, s, k, (OVER * k, OVER * k), white))?;
+            let l = layer(w + 2.0 * OVER * k, h + (OVER + FONDO) * k, &|p| wave(p, s, k, (OVER * k, OVER * k), white))?;
             glide(&l.visual, -OVER * k * scale, -OVER * k * scale, None)?;
             Ok(l)
         };
+        let astri = c.CreateContainerVisual()?;
+        astri.SetCenterPoint(Vector3 { X: s.sun.0 * k * scale, Y: s.sun.1 * k * scale, Z: 0.0 })?;
+        for l in suns.iter().chain([&eyes]) {
+            root.Children()?.Remove(&l.visual)?;
+            astri.Children()?.InsertAtTop(&l.visual)?;
+        }
+        root.Children()?.InsertAtTop(&astri)?;
         let waves = [sea(false)?, sea(true)?];
+        for (l, y) in waves.iter().zip(SPECCHIO) {
+            l.visual.SetCenterPoint(Vector3 { X: 0.0, Y: (OVER + y) * k * scale, Z: 0.0 })?;
+        }
         let soon = layer(w, h, &|_| {})?;
         for l in &suns {
             glide(&l.visual, (s.sun.0 * k - half) * scale, (s.sun.1 * k - half) * scale, None)?;
@@ -225,11 +272,21 @@ impl Sea {
         } else {
             root
         };
-        Ok(Sea { root, day, suns, eyes, waves, soon, scene: s, size: (w, h, scale), mood: Mood::Calm, up: false })
+        Ok(Sea { root, day, astri, low: false, suns, eyes, waves, soon, scene: s, size: (w, h, scale), mood: Mood::Calm, up: false, level: 0.0, corsa: 0.0, moving: false })
     }
 
+    /// The sea has gone up, and part of its sky is no longer seen.
+    pub fn basso(&mut self, si: bool, on: Option<Spring>) -> Result<()> {
+        if std::mem::replace(&mut self.low, si) == si {
+            return Ok(());
+        }
+        let (y, q) = if si { (GIU * self.k(), PICCOLO) } else { (0.0, 1.0) };
+        go(&self.astri, h!("Offset.Y"), None, y, on, Duration::ZERO)?;
+        scale(&self.astri, None, q, on, Duration::ZERO)
+    }
     /// `moving`: otherwise it is there at once, and does not dance.
     pub fn mood(&mut self, to: Mood, moving: bool) -> Result<()> {
+        self.moving = moving;
         let was = std::mem::replace(&mut self.mood, to);
         if was == to {
             return Ok(());
@@ -259,9 +316,14 @@ impl Sea {
         fade(&self.eyes.visual, None, if happy { 1.0 } else { 0.0 }, ms(160), if happy { wait + ms(160) } else { Duration::ZERO })?;
         fade(&self.day.visual, None, if happy { 1.0 } else { 0.0 }, ms(400), if happy { wait } else { Duration::ZERO })?;
         fade(&self.soon.visual, None, if soon { 1.0 } else { 0.0 }, ms(160), if soon { wait + ms(120) } else { Duration::ZERO })?;
-        for l in &self.waves {
-            go(&l.visual, h!("Offset.X"), None, -OVER * k, on, Duration::ZERO)?;
+        let sente = matches!(to, Mood::Ascolta | Mood::Cala);
+        for (i, l) in self.waves.iter().enumerate() {
+            if !(sente && matches!(was, Mood::Ascolta | Mood::Cala)) {
+                go(&l.visual, h!("Offset.X"), None, -OVER * k, on, Duration::ZERO)?;
+            }
             go(&l.visual, h!("Offset.Y"), None, -OVER * k, on, Duration::ZERO)?;
+            let alta = if sente && moving { onda(i, self.level) } else if to == Mood::Piatta { PIATTA } else { 1.0 };
+            go(&l.visual, h!("Scale.Y"), None, alta, moving.then_some(Spring::new(7.0, 1.0)), Duration::ZERO)?;
         }
         if !moving {
             return Ok(());
@@ -282,6 +344,16 @@ impl Sea {
                     self.sway(&l.visual, h!("Offset.X"), -OVER * k, dx * k)?;
                 }
             }
+            Mood::Ascolta => {
+                for s in &self.suns {
+                    self.through(&s.visual, h!("Offset.Y"), &[(0.3, y + 90.0 * k), (1.0, y)], Duration::from_millis(1100), Duration::ZERO)?;
+                }
+            }
+            Mood::Cala => {
+                for s in &self.suns {
+                    self.through(&s.visual, h!("Offset.Y"), &[(1.0, y + 74.0 * k)], CALA, Duration::ZERO)?;
+                }
+            }
             Mood::Hello => {
                 let t = Duration::from_millis(1200);
                 for s in &self.suns {
@@ -299,6 +371,24 @@ impl Sea {
                 }
             }
             _ => {}
+        }
+        Ok(())
+    }
+    /// How loud somebody speaks just now, from 0 to 1. Nothing moves by itself: in silence the sea lies down.
+    pub fn voce(&mut self, level: f32) -> Result<()> {
+        if !self.moving || !matches!(self.mood, Mood::Ascolta | Mood::Cala) {
+            return Ok(());
+        }
+        let was = std::mem::replace(&mut self.level, level);
+        if was == 0.0 && level == 0.0 {
+            return Ok(());
+        }
+        self.corsa += 0.22 * level;
+        let (k, on) = (self.k(), Some(verso(was, level)));
+        for (i, l) in self.waves.iter().enumerate() {
+            let x = 34.0 * self.corsa.sin() * if i == 0 { 1.0 } else { -1.0 };
+            go(&l.visual, h!("Offset.X"), None, (x - OVER) * k, on, Duration::ZERO)?;
+            go(&l.visual, h!("Scale.Y"), None, onda(i, level), on, Duration::ZERO)?;
         }
         Ok(())
     }

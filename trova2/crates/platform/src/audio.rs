@@ -7,7 +7,7 @@ use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
-use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::Foundation::{E_ACCESSDENIED, PROPERTYKEY};
 use windows::Win32::Media::Audio::Endpoints::*;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
@@ -338,14 +338,34 @@ static LISTENING: AtomicU32 = AtomicU32::new(0);
 /// The same for the microphone.
 static HEARING: AtomicU32 = AtomicU32::new(0);
 
-/// How loud the microphone is, as five bars; `None` when there is none, or Windows does not let us. Only while somebody looks.
-pub fn hear(post: Post<Option<[f32; BANDS]>>) {
+/// Why nothing is heard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sordo {
+    Assente,
+    /// Windows does not let us.
+    Vietato,
+    /// It is there and gives nothing but zeros.
+    Muto,
+    /// It was pulled out meanwhile.
+    Staccato,
+}
+fn sordo(e: HRESULT) -> Sordo {
+    match e {
+        E_ACCESSDENIED => Sordo::Vietato,
+        AUDCLNT_E_DEVICE_INVALIDATED => Sordo::Staccato,
+        _ => Sordo::Assente,
+    }
+}
+/// How loud the microphone is, as five bars, or why it is not heard: after that nothing comes any more, unless it is
+/// only muted. Only while somebody looks.
+pub fn hear(post: Post<std::result::Result<[f32; BANDS], Sordo>>) {
     let me = HEARING.fetch_add(1, Relaxed) + 1;
     crate::util::thread("microphone", move || {
         let up = post.clone();
-        let up: Post<[f32; BANDS]> = std::sync::Arc::new(move |v| up(Some(v)));
-        if capture(&HEARING, me, None, &up, &mut true).is_err() && HEARING.load(Relaxed) == me {
-            post(None);
+        let up: Post<[f32; BANDS]> = std::sync::Arc::new(move |v| up(Ok(v)));
+        let Err(e) = capture(&HEARING, me, None, &up, &mut true, &|| post(Err(Sordo::Muto))) else { return };
+        if HEARING.load(Relaxed) == me {
+            post(Err(sordo(e.code())));
         }
     });
 }
@@ -362,7 +382,7 @@ pub fn listen(app: String, post: Post<[f32; BANDS]>) {
         let mut flat = true;
         while LISTENING.load(Relaxed) == me {
             // The output may change or vanish; start over with whatever is there.
-            let _ = capture(&LISTENING, me, Some(&app), &post, &mut flat);
+            let _ = capture(&LISTENING, me, Some(&app), &post, &mut flat, &|| ());
             if LISTENING.load(Relaxed) != me {
                 break;
             }
@@ -411,8 +431,10 @@ fn rank(app: &str, playing: &[Session], peak: f32, usual: bool) -> (bool, bool, 
 }
 
 const N: usize = 1024;
+/// How many looks without a single sound make a microphone a muted one: two seconds. In a quiet room it still hisses.
+const MUTO: u32 = 60;
 /// Without an app it is the microphone. `turn`: it goes on as long as that is still `me`.
-fn capture(turn: &AtomicU32, me: u32, app: Option<&str>, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Result<()> {
+fn capture(turn: &AtomicU32, me: u32, app: Option<&str>, post: &Post<[f32; BANDS]>, flat: &mut bool, muto: &dyn Fn()) -> Result<()> {
     unsafe {
         let e = enumerator()?;
         let d = match app {
@@ -436,6 +458,8 @@ fn capture(turn: &AtomicU32, me: u32, app: Option<&str>, post: &Post<[f32; BANDS
         let mut ring = vec![0f32; N];
         let mut at = 0;
         let mut dance = Dance::default();
+        // Only from the start: some microphones cut every pause down to nothing.
+        let mut zeri = Some(0);
         while turn.load(Relaxed) == me {
             std::thread::sleep(Duration::from_millis(33));
             if turn.load(Relaxed) != me {
@@ -448,6 +472,9 @@ fn capture(turn: &AtomicU32, me: u32, app: Option<&str>, post: &Post<[f32; BANDS
                 let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || p.is_null();
                 for i in 0..n as usize {
                     let s = if silent { 0.0 } else { (0..channels).map(|k| *(p as *const f32).add(i * channels + k)).sum::<f32>() / channels as f32 };
+                    if s != 0.0 {
+                        zeri = None;
+                    }
                     ring[at] = s;
                     at = (at + 1) % N;
                 }
@@ -458,6 +485,12 @@ fn capture(turn: &AtomicU32, me: u32, app: Option<&str>, post: &Post<[f32; BANDS
                 if turn.load(Relaxed) == me {
                     *flat = levels == [0.0; BANDS];
                     post(levels);
+                }
+            }
+            if let Some(n) = &mut zeri {
+                *n += 1;
+                if *n == MUTO && turn.load(Relaxed) == me {
+                    muto();
                 }
             }
             // Nothing to hear for two seconds: is it playing somewhere else by now?
@@ -565,6 +598,11 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn it_tells_why_nothing_is_heard() {
+        let not_found = HRESULT(0x80070490_u32 as i32);
+        assert_eq!([E_ACCESSDENIED, AUDCLNT_E_DEVICE_INVALIDATED, not_found].map(sordo), [Sordo::Vietato, Sordo::Staccato, Sordo::Assente]);
+    }
     #[test]
     fn a_tone_lights_up_its_band() {
         for (hz, band) in [(90.0, 0), (250.0, 1), (700.0, 2), (2000.0, 3), (6000.0, 4)] {

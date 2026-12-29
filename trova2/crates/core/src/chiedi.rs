@@ -8,15 +8,44 @@ pub enum Periodo {
     Ieri,
     Settimana,
 }
+/// What about the weather.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cielo {
+    Tempo,
+    Piove,
+    Ombrello,
+    Neve,
+}
+/// Of the day.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Parte {
+    Tutto,
+    Mattina,
+    Pomeriggio,
+    Sera,
+    Notte,
+}
+impl Parte {
+    pub fn ha(self, ora: u8) -> bool {
+        match self {
+            Parte::Tutto => true,
+            Parte::Mattina => (6..12).contains(&ora),
+            Parte::Pomeriggio => (12..18).contains(&ora),
+            Parte::Sera => ora >= 18,
+            Parte::Notte => !(6..22).contains(&ora),
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub enum Domanda {
-    /// What is in the calendar on that day.
-    Impegni(Date),
+    /// What is in the calendar on that day, and whether one thing is: «ho palestra domani?».
+    Impegni(Date, Option<String>),
     /// Time at the computer, or with one app as it was called.
     Tempo(Option<String>, Periodo),
-    Spazio,
+    /// `true`: whether it is full.
+    Spazio(bool),
     Batteria,
-    Meteo(Date),
+    Meteo(Date, Cielo, Parte),
     /// How much of Claude has been used.
     Claude,
 }
@@ -38,6 +67,29 @@ fn giorno(p: &[&str], today: Date) -> Option<Date> {
     })
 }
 
+fn parte(p: &[&str]) -> Parte {
+    p.iter().find_map(|w| match *w {
+        "mattina" | "stamattina" | "domattina" | "morning" => Some(Parte::Mattina),
+        "pomeriggio" | "afternoon" => Some(Parte::Pomeriggio),
+        "sera" | "stasera" | "tonight" | "evening" => Some(Parte::Sera),
+        "notte" | "stanotte" | "night" => Some(Parte::Notte),
+        _ => None,
+    }).unwrap_or(Parte::Tutto)
+}
+/// «ho palestra domani», «do I have gym tomorrow»: the thing between the verb and the day. Not «ho da fare», not «ho impegni».
+fn una_cosa(p: &[&str]) -> Option<String> {
+    let da = match p {
+        ["ho", r @ ..] | ["do", "i", "have", r @ ..] | ["c", "e", r @ ..] => r,
+        _ => return None,
+    };
+    let fine = da.iter().position(|w| giorno(&[w], Date::from_days(0)).is_some()).unwrap_or(da.len());
+    let v: Vec<&str> = da[..fine].iter().copied().filter(|w| !["il", "lo", "la", "l", "un", "una", "uno", "the", "a", "an", "di", "on"].contains(w)).collect();
+    let vago = |w: &&str| VAGHI.contains(w) || IMPEGNI.contains(w);
+    (!v.is_empty() && v.len() <= 3 && !v.iter().any(vago)).then(|| v.join(" "))
+}
+const VAGHI: [&str; 19] = ["da", "fare", "qualcosa", "niente", "nulla", "cose", "altro", "tempo", "libero", "libera", "molto", "tanto", "gia", "anything", "something", "nothing", "to", "free", "time"];
+const IMPEGNI: [&str; 17] = ["impegni", "impegno", "agenda", "calendario", "appuntamenti", "appuntamento", "eventi", "lezioni", "riunioni", "programma", "programmi", "schedule", "calendar", "events", "meetings", "appointments", "lessons"];
+
 pub fn leggi(text: &str, today: Date) -> Option<Domanda> {
     let t = piano(text);
     let p: Vec<&str> = t.split_whitespace().filter(|w| *w != ",").collect();
@@ -51,14 +103,20 @@ pub fn leggi(text: &str, today: Date) -> Option<Domanda> {
         return c_e(&["quanto", "quanta", "limite", "limiti", "consumo", "consumi", "consumato", "usato", "resta", "rimasto", "rimane", "how", "limit", "limits", "left", "used"]).then_some(Domanda::Claude);
     }
     if c_e(&["spazio", "disco", "giga", "gb", "space", "disk"]) {
-        return Some(Domanda::Spazio);
+        return Some(Domanda::Spazio(c_e(&["pieno", "full"])));
     }
     if c_e(&["batteria", "autonomia", "battery"]) {
         return Some(Domanda::Batteria);
     }
     let tempo_che_fa = c_e(&["tempo"]) && c_e(&["che", "com", "come"]) && !c_e(&["pc", "computer", "passato", "quanto"]);
     if tempo_che_fa || c_e(&["meteo", "piove", "pioggia", "piovera", "ombrello", "gradi", "temperatura", "freddo", "caldo", "nevica", "neve", "nevichera", "weather", "rain", "umbrella", "temperature", "cold", "warm", "snow"]) {
-        return Some(Domanda::Meteo(quando.unwrap_or(today)));
+        let cosa = match () {
+            _ if c_e(&["ombrello", "umbrella"]) => Cielo::Ombrello,
+            _ if c_e(&["nevica", "neve", "nevichera", "snow"]) => Cielo::Neve,
+            _ if c_e(&["piove", "pioggia", "piovera", "rain"]) => Cielo::Piove,
+            _ => Cielo::Tempo,
+        };
+        return Some(Domanda::Meteo(quando.unwrap_or(today), cosa, parte(&p)));
     }
     if c_e(&["quanto", "quante", "quanta", "how"]) && !c_e(&["manca", "mancano", "costa", "costano"]) {
         let app: Vec<&str> = p.iter().copied().filter(|w| !INTORNO.contains(w)).collect();
@@ -74,9 +132,8 @@ pub fn leggi(text: &str, today: Date) -> Option<Domanda> {
             _ => None,
         };
     }
-    let impegni = ["impegni", "impegno", "agenda", "calendario", "appuntamenti", "appuntamento", "eventi", "lezioni", "riunioni", "programma", "programmi", "schedule", "calendar", "events", "meetings", "appointments"];
     let cosa_ho = c_e(&["cosa", "che", "what", "ho", "do"]) && c_e(&["ho", "faccio", "fare", "succede", "have", "on"]) && quando.is_some();
-    (c_e(&impegni) || cosa_ho).then(|| Domanda::Impegni(quando.unwrap_or(today)))
+    (c_e(&IMPEGNI) || cosa_ho).then(|| Domanda::Impegni(quando.unwrap_or(today), una_cosa(&p)))
 }
 
 #[cfg(test)]
@@ -89,24 +146,29 @@ mod tests {
         let oggi = Date::new(2026, 12, 29);
         let app = |s: &str| Some(s.to_string());
         for (t, d) in [
-            ("Cosa ho domani?", Impegni(oggi.add(1))),
-            ("che impegni ho giovedì", Impegni(oggi.add(2))),
-            ("Impegni", Impegni(oggi)),
-            ("cosa devo fare oggi?", Impegni(oggi)),
-            ("ho lezioni lunedì?", Impegni(oggi.add(6))),
-            ("what do I have tomorrow?", Impegni(oggi.add(1))),
+            ("Cosa ho domani?", Impegni(oggi.add(1), None)),
+            ("che impegni ho giovedì", Impegni(oggi.add(2), None)),
+            ("Impegni", Impegni(oggi, None)),
+            ("cosa devo fare oggi?", Impegni(oggi, None)),
+            ("ho lezioni lunedì?", Impegni(oggi.add(6), None)),
+            ("what do I have tomorrow?", Impegni(oggi.add(1), None)),
             ("Quanto montaggio questa settimana?", Tempo(app("montaggio"), Periodo::Settimana)),
             ("quanto tempo ho passato su Chrome oggi", Tempo(app("chrome"), Periodo::Oggi)),
             ("quante ore al PC ieri?", Tempo(None, Periodo::Ieri)),
             ("Quanto sono stato al computer", Tempo(None, Periodo::Oggi)),
             ("quanto ho usato Premiere Pro questa settimana", Tempo(app("premiere pro"), Periodo::Settimana)),
-            ("Quanto spazio ho?", Spazio),
-            ("il disco è pieno?", Spazio),
+            ("Quanto spazio ho?", Spazio(false)),
+            ("il disco è pieno?", Spazio(true)),
             ("quanto dura la batteria", Batteria),
-            ("Che tempo fa domani?", Meteo(oggi.add(1))),
-            ("com'è il tempo", Meteo(oggi)),
-            ("piove sabato?", Meteo(oggi.add(4))),
-            ("serve l'ombrello stasera?", Meteo(oggi)),
+            ("Che tempo fa domani?", Meteo(oggi.add(1), Cielo::Tempo, Parte::Tutto)),
+            ("com'è il tempo", Meteo(oggi, Cielo::Tempo, Parte::Tutto)),
+            ("piove sabato?", Meteo(oggi.add(4), Cielo::Piove, Parte::Tutto)),
+            ("serve l'ombrello stasera?", Meteo(oggi, Cielo::Ombrello, Parte::Sera)),
+            ("ho palestra domani?", Impegni(oggi.add(1), app("palestra"))),
+            ("Ho il dentista lunedì?", Impegni(oggi.add(6), app("dentista"))),
+            ("ho da fare domani?", Impegni(oggi.add(1), None)),
+            ("ho qualcosa domani?", Impegni(oggi.add(1), None)),
+            ("nevica domani mattina?", Meteo(oggi.add(1), Cielo::Neve, Parte::Mattina)),
             ("quanto Claude mi resta?", Claude),
             ("Quanto ho consumato di Claude", Claude),
         ] {

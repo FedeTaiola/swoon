@@ -45,6 +45,52 @@ pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u
 }
 /// The code of the answer and what is in it. With a `form` it is a POST. `head`: one more header.
 pub fn send(url: &str, limit: usize, form: Option<&str>, head: &str, mut so_far: impl FnMut(usize)) -> Result<(u32, Vec<u8>)> {
+    let mut out = vec![];
+    let code = read(url, form, head, |_, b| {
+        if out.len() > limit {
+            return Ok(false);
+        }
+        out.extend_from_slice(b);
+        so_far(out.len());
+        Ok(true)
+    })?;
+    Ok((code, out))
+}
+/// Put something of `size` bytes into a file, after what is there of it already. `so_far` hears how many there are,
+/// and says whether to go on.
+pub fn save(url: &str, to: &std::path::Path, size: u64, mut so_far: impl FnMut(u64) -> bool) -> Result<()> {
+    use std::io::{Seek, Write};
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(to)?;
+    let mut n = f.metadata()?.len();
+    if n > size {
+        f.set_len(0)?;
+        n = 0;
+    }
+    if n < size {
+        let head = if n > 0 { format!("Range: bytes={n}-") } else { String::new() };
+        let code = read(url, None, &head, |code, b| {
+            match code {
+                206 => {}
+                // It does not know how to go on: from the beginning.
+                200 if n > 0 && f.stream_position()? == 0 => {
+                    f.set_len(0)?;
+                    n = 0;
+                }
+                200 => {}
+                _ => return Ok(false),
+            }
+            f.write_all(b)?;
+            n += b.len() as u64;
+            Ok(so_far(n) && n <= size)
+        })?;
+        if !matches!(code, 200 | 206) {
+            return Err(Error::new(status(code), format!("HTTP {code}")));
+        }
+    }
+    if n == size { Ok(()) } else { Err(windows::Win32::Foundation::E_FAIL.into()) }
+}
+/// `part` gets the code of the answer and what comes, piece by piece, until it has had enough.
+fn read(url: &str, form: Option<&str>, head: &str, mut part: impl FnMut(u32, &[u8]) -> Result<bool>) -> Result<u32> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -73,18 +119,15 @@ pub fn send(url: &str, limit: usize, form: Option<&str>, head: &str, mut so_far:
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
-        let mut out = vec![];
         let mut b = [0u8; 16384];
         loop {
             let mut n = 0;
             WinHttpReadData(r.0, b.as_mut_ptr() as _, b.len() as u32, &mut n)?;
-            if n == 0 || out.len() > limit {
+            if n == 0 || !part(code, &b[..n as usize])? {
                 break;
             }
-            out.extend_from_slice(&b[..n as usize]);
-            so_far(out.len());
         }
-        Ok((code, out))
+        Ok(code)
     }
 }
 

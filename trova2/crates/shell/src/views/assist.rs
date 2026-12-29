@@ -15,10 +15,10 @@ use std::rc::Rc;
 
 /// How wide it opens. With the tools at their narrowest this still fits beside the Windows button on a small laptop.
 pub const W: f32 = 300.0;
-const PAD: f32 = 16.0;
+pub const PAD: f32 = 16.0;
 const HEAD: f32 = 50.0;
 /// The sea over the first page, and what is said below it.
-const SEA_H: f32 = 112.0;
+pub const SEA_H: f32 = 112.0;
 const SAID: f32 = 58.0;
 /// More room where a number is the news.
 const NUMBER: f32 = 22.0;
@@ -30,7 +30,7 @@ const ROW: f32 = 36.0;
 const GROUP: f32 = 26.0;
 const LINE: f32 = 34.0;
 const EVENT: f32 = 40.0;
-const BUTTON: f32 = 34.0;
+pub const BUTTON: f32 = 34.0;
 /// Of the words of a notification.
 const TALLEST: f32 = 130.0;
 /// The longest text while closed, and beside a second timer.
@@ -319,6 +319,9 @@ fn words_height(sh: &Shared, body: &str) -> f32 {
 
 pub fn size(st: &State, sh: &Shared, t: Assist) -> (f32, f32) {
     let h = match topic(st, t) {
+        Assist::Rest if st.comp.voce.is_some() => SEA_H - PAD + super::voce::alto(st, sh, st.comp.voce.as_ref().unwrap()),
+        // Its answer is all there is.
+        Assist::Rest if st.comp.carta.is_some() => super::risposte::alta(st, sh, st.comp.carta.as_ref().unwrap()),
         Assist::Rest => {
             let idea = super::idea::current(st);
             let told = if st.told.is_empty() { 0.0 } else { GROUP + LINE * st.told.len() as f32 };
@@ -488,6 +491,18 @@ pub fn draw(ui: &mut Ui, t: Assist) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     match topic(st, t) {
+        Assist::Rest if st.comp.voce.is_some() => {
+            let v = st.comp.voce.as_ref().unwrap();
+            mark(ui, rect(0.0, 0.0, W, SEA_H), v.mood(std::time::Instant::now()));
+            a.cut_top(SEA_H - PAD);
+            super::voce::draw(ui, a, v);
+        }
+        Assist::Rest if st.comp.carta.is_some() => {
+            let i = st.comp.carta.as_ref().unwrap();
+            // The sea goes up a little: the words are what counts.
+            mark(ui, rect(0.0, -super::risposte::SU, W, SEA_H), if i.mood == Mood::Calm { at_ease(st) } else { i.mood });
+            super::risposte::draw(ui, i);
+        }
         Assist::Rest => {
             let idea = super::idea::current(st);
             mark(ui, rect(0.0, 0.0, W, SEA_H), idea.as_ref().map(|i| i.mood).filter(|m| *m != Mood::Calm).unwrap_or(at_ease(st)));

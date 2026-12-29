@@ -152,6 +152,10 @@ impl Film {
             }
         }
         self.cards();
+        self.st.comp.vicino = self.st.comp.carta.is_some() && matches!(self.hover, Some((Slot::Sheet, _)));
+        if self.st.comp.mostra.is_some_and(|t| t.elapsed().as_millis() < 2600) {
+            self.dirty |= topic::PILL;
+        }
         if self.st.unfold.moving(now) {
             self.dirty |= topic::VIEW;
         }
@@ -344,6 +348,16 @@ impl Film {
                     self.dirty |= topic::VIEW;
                 }
                 "click" => self.click()?,
+                // comp chiedi_piove_domani?   as in `--render`; alone: enough of it
+                "comp" => {
+                    let c = &mut self.st.comp;
+                    (c.carta, c.domanda) = (None, None);
+                    if let Some(n) = w.get(1) {
+                        crate::compagno::finta(&mut self.st, &n.replace('_', " ")).unwrap();
+                        self.st.comp.mostra = Some(Instant::now());
+                    }
+                    self.dirty |= topic::PILL;
+                }
                 "light" => {
                     let v: f32 = w[1].parse().unwrap();
                     let was = self.st.screens[0].level;
