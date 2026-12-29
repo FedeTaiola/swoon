@@ -17,7 +17,7 @@ const BAR: f32 = 42.0;
 const COLS: usize = 6;
 const TILE: f32 = 82.0;
 /// Apps at the left, and those in front of all the others.
-const MINE: usize = 5;
+pub const MINE: usize = 6;
 const MOST: usize = 12;
 
 /// What is pinned in Start: the user's choice, or else the taskbar's pins.
@@ -43,14 +43,19 @@ pub fn draw(ui: &mut Ui) {
     ui.p.fill(all, CARD, if st.all_apps { WHITE } else { c.card });
     ui.p.icon(g::APPS, all, 18.0, if st.all_apps { INCHIOSTRO } else { c.text });
     ui.spot(all, tr("All apps"), CARD, Act::AllApps).tip = Some(tr("All apps").into());
-    for id in pinned(st).iter().take(MINE) {
-        let r = side.cut_top(SIDE);
-        side.cut_top(6.0);
+    let mine = pinned(st);
+    side.cut_bottom(6.0);
+    // The more there are, the closer they stand.
+    let step = (side.h / mine.len().clamp(1, MINE) as f32).min(SIDE + 6.0);
+    let icon = (step - 10.0).min(34.0);
+    for id in mine.iter().take(MINE) {
+        let r = side.cut_top(step).center(SIDE, step - 2.0);
         let name = st.app_name(id);
         let s = ui.spot(r, &name, 15.0, Act::Launch(id.clone()));
         s.alt = Act::Open(What::Menu(Menu::StartApp(id.clone())));
         s.tip = Some(name);
-        ui.picture(&app_icon(st, id), r.center(34.0, 34.0));
+        s.drag = Some(id.clone());
+        ui.picture(&app_icon(st, id), r.center(icon, icon));
     }
     let mut foot = a.cut_bottom(BAR);
     a.cut_bottom(12.0);
@@ -100,12 +105,14 @@ fn app_icon(st: &State, id: &str) -> IconRef {
 fn cover(ui: &mut Ui, r: Rect) {
     let st = ui.st;
     let h = minutes(st.now) / 60;
-    let (hello, (a, b)) = match h {
-        0..=4 => (due("Buonanotte", "Good night"), NOTTE),
-        5..=12 => (due("Buongiorno", "Good morning"), MATTINA),
-        13..=17 => (due("Buon pomeriggio", "Good afternoon"), POMERIGGIO),
-        _ => (due("Buonasera", "Good evening"), SERA),
+    let (a, b) = match h {
+        0..=4 => NOTTE,
+        5..=12 => MATTINA,
+        13..=17 => POMERIGGIO,
+        _ => SERA,
     };
+    // The name stands below in large letters.
+    let hello = super::saluti::greet(st, "", false);
     ui.p.fill_slant(r, CARD, a, b);
     ui.p.inside(r.inset(1.0, 1.0), CARD - 1.0, || {
         // Rings in water that spread from behind the photo, a ribbon and two waves.
@@ -129,14 +136,8 @@ fn cover(ui: &mut Ui, r: Rect) {
         ui.p.image_fit(p, rect(r.right() - w - 16.0, (r.y - 12.0).max(r.bottom() - h), w, h), 1.0);
         ui.p.unclip();
     }
-    ui.text(hello, rect(r.x + 26.0, r.y + 32.0, 300.0, 24.0), 17.0, 400, WHITE);
-    let name = if !st.who.name.is_empty() {
-        st.who.name.as_str()
-    } else if !st.cfg.general.name.is_empty() {
-        &st.cfg.general.name
-    } else {
-        st.user.split(' ').next().unwrap_or("")
-    };
+    ui.text(&hello, rect(r.x + 26.0, r.y + 32.0, 300.0, 24.0), 17.0, 400, WHITE);
+    let name = st.name();
     let w = ui.p.measure(name, 72.0, 400).max(1.0);
     let size = (72.0 * 330.0 / w).clamp(24.0, 72.0);
     ui.text(name, rect(r.x + 21.0, r.y + 58.0, 360.0, 84.0), size, 400, WHITE);
@@ -262,7 +263,9 @@ fn listed(st: &State, id: &str) -> bool {
 }
 fn apps(st: &State) -> Vec<(&'static str, Vec<String>)> {
     let all = st.apps.iter().filter(|a| listed(st, &a.id)).map(|a| a.id.clone()).collect();
-    let mut v = vec![(due("Le più usate", "Most used"), most(st)), (tr("All apps"), all)];
+    // Those at the left are in sight already, unless there are more of them than fit.
+    let mine = Some(pinned(st)).filter(|v| v.len() > MINE).unwrap_or_default();
+    let mut v = vec![(due("Le tue app", "Your apps"), mine), (due("Le più usate", "Most used"), most(st)), (tr("All apps"), all)];
     v.retain(|x| !x.1.is_empty());
     v
 }
@@ -461,5 +464,20 @@ fn detail(ui: &mut Ui, mut a: Rect, c: smooth_core::color::Palette) {
     match &h.icon {
         IconRef::File(p) => ui.picture(&IconRef::File(format!("preview:{p}")), a.center(a.w.min(150.0), a.h.min(110.0))),
         i => ui.picture(i, a.center(a.h.min(64.0), a.h.min(64.0))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn an_app_without_room_at_the_left_is_in_front_of_the_others() {
+        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let first = |st: &State| apps(st).first().map(|g| (g.0, g.1.len()));
+        let title = due("Le tue app", "Your apps");
+        st.cfg.bar.start_pins = Some((0..MINE).map(|i| format!("app{i}")).collect());
+        assert!(first(&st).is_none_or(|g| g.0 != title));
+        st.cfg.bar.start_pins.as_mut().unwrap().push("last".into());
+        assert_eq!(first(&st), Some((title, MINE + 1)));
     }
 }

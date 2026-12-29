@@ -12,6 +12,7 @@ La persona con cui parli può non essere un programmatore: parole semplici, i co
 - **La tavolozza è fissa:** azzurro, blu e arancio di `trova2/TAVOLOZZA.md`. Codice preso da altri progetti usa questi colori, non i suoi. Si cambia solo se lo chiede chi la usa.
 - **Leggero e subito pronto.** Tutto ciò che chiede qualcosa a Windows, al disco o alla rete gira fuori dal filo della finestra. Da chiuso, niente timer nuovi. Misura memoria e processore prima e dopo (`tools/misura.ps1`).
 - **Ogni cosa in un posto solo:** sinistra = com'è il PC adesso; Start = voglio aprire o trovare; destra = il tempo e chi mi cerca.
+- **Nessuna impostazione finta** (`trova2/`): ogni voce comanda qualcosa che si vede, e il nome dice cosa. La prova `every_setting_is_obeyed_somewhere` ferma quelle che nessuno legge; che l'effetto si veda va guardato a mano.
 - **Chiedi prima** di installare la barra, riavviare explorer, aprire finestre o simulare tasti: la persona sta usando il PC.
 - Codice, commenti e nomi in italiano, come quello che c'è.
 

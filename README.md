@@ -8,7 +8,7 @@
 Swoon prende il posto della barra delle applicazioni, del menu Start e dei pannelli rapidi. È un programma solo, scritto in Rust e disegnato
 dallo stesso compositore che usa Windows. Niente browser nascosto, nessun account.
 
-> **Stato: in prova.** Gira tutti i giorni su un portatile; su altri PC è appena stata corretta (0.7.0). `swoon --try` la accende accanto alla barra di Windows
+> **Stato: in prova.** Gira tutti i giorni su un portatile; su altri PC è stata corretta con la 0.7.0 ed è ancora poco provata. `swoon --try` la accende accanto alla barra di Windows
 > senza cambiare niente.
 
 *Swoon is a Windows 11 shell: a glass taskbar, a Start menu with its own search, and two side panels. It is based on
@@ -27,8 +27,16 @@ cercano su YouTube, GitHub e Wikipedia.
 
 **Nelle finestre Salva e Apri** premi il tasto Windows, cerchi la cartella e la finestra ci salta dentro.
 
-**A sinistra, il PC:** musica con i brani di Spotify, Wi-Fi, Bluetooth, audio, luminosità, batteria, app in background. Dietro la freccia della
-luce ci sono otto comandi rapidi e il tema chiaro o scuro.
+**A sinistra, il PC:** musica con i brani di Spotify, Wi-Fi, Bluetooth, audio, luminosità, batteria, app in background. Un clic in qualsiasi punto
+di una card la apre, un altro la richiude; la cornice resta sempre della stessa altezza. Con «Misure» ogni card diventa piccola, media o grande:
+trascini, oppure scegli P, M o G. Dietro la freccia della luce ci sono otto comandi rapidi e il tema chiaro o scuro.
+
+![Il pannello di sinistra: chiuso, con la batteria aperta, mentre si scelgono le misure](docs/immagini/misure.jpg)
+
+**Il companion** è il cerchio con l'onda accanto al tasto Windows (<kbd>Win</kbd>+<kbd>C</kbd>). Ti dice una cosa per volta, con il pulsante per
+farla: un evento che sta per iniziare, il lavoro da cui riprendere, una pausa, il disco quasi pieno. «Non ora» la mette via fino a domani.
+
+**Le notifiche** hanno tre voci, app per app: parla, solo il numerino, muta.
 
 **A destra, la giornata:** meteo, notifiche, un calendario che scorre a settimane con le feste italiane, gli eventi di Google.
 
@@ -98,7 +106,7 @@ Sul PC di Federico, un portatile con Windows 11 build 26300, dicembre 2026:
 
 | | |
 |---|---|
-| Il programma | un file da 4,9 MB |
+| Il programma | un file da 5,4 MB |
 | Memoria privata | 37 MB appena accesa, con la 0.7.0; fino a 58 MB misurati dopo l'uso con la versione di prima |
 | Processore da ferma | di solito 0,3–4 % di un core, con qualche picco ancora da capire |
 | La Trova di prima, per confronto | 366 MB |
@@ -119,7 +127,7 @@ spegnere e saltano quello che i gestori di password segnano come privato.
 
 ## Limiti
 
-- La 0.7.0 è provata dal vivo su un PC solo, con un monitor. Le altre misure di schermo sono controllate solo in immagine.
+- La 0.8.0 è provata dal vivo su un PC solo, con un monitor. Le altre misure di schermo sono controllate solo in immagine.
 - Con una finestra da amministratore in primo piano il tasto Windows arriva prima a Windows: Swoon se ne accorge e apre il suo Start al suo posto,
   ma quello di Windows può vedersi per un attimo.
 - Desktop virtuali e <kbd>Win</kbd>+<kbd>Tab</kbd> restano di Windows.

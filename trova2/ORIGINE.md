@@ -7,6 +7,8 @@ Licenza GPL-3.0 (`LICENSE`), come Trova; i moduli `motion`, `shapes` e `compose`
 - **Barra:** tre schede (strumenti a sinistra, app al centro dello schermo, orologio a destra) invece della fila di isole: `shell/src/layout.rs`, `shell/src/views/bar.rs`, ordine predefinito in `core/src/config.rs`.
 - **Icone della barra:** le nostre, in `shell/src/views/signs.rs`; `Painter::vector` disegna i tracciati scritti come nello XAML di Trova.
 - **Orologio:** quadrante, secondi, data, campanella. `bar.live = true` nella configurazione rimette musica, eventi e agenti al suo posto, come in smooth.
+- **Pillola assistente:** a sinistra di Start, separata dall'orologio, con pannelli suoi: `shell/src/views/assist.rs`. Il banner di Windows si sposta mentre parla la pillola (`platform/src/wins.rs`); l'elenco delle notifiche viene dal suo archivio (`platform/src/notify.rs`).
+- **Notifiche a tre gruppi:** parla, numerino, muta (`Voice` in `core/src/config.rs`), scelte per app nelle impostazioni; numerini sulle icone della barra;
 - **Barra in un pezzo solo** quando una finestra la tocca: un vetro sotto le tre schede (`Overlay::lay`, `Glass::bare`, `layout::plate`).
 - **Start e ricerca:** `shell/src/views/start.rs`, `shell/src/search.rs`; punteggi, sigle, frasi e abitudini in `core/src/finder.rs`; Everything in `platform/src/everything.rs` (senza, risponde l'indice di Windows); salto in Salva/Apri in `platform/src/dialog.rs`.
 - **Pannello destro:** `shell/src/views/home.rs`; nome, foto, calendari e abitudini della prima Trova in `shell/src/personal.rs`.

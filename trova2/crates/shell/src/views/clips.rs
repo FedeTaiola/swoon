@@ -367,7 +367,7 @@ fn framed(ui: &Ui, b: &smooth_compose::Bitmap, a: Rect) {
     ui.p.stroke(r, q, 1.0, ui.c.line);
 }
 
-const SHOT_W: f32 = 380.0;
+const SHOT_W: f32 = 300.0;
 const SHOT_PAD: f32 = 10.0;
 const SHOT_FOOT: f32 = 40.0;
 
@@ -409,6 +409,6 @@ pub fn shot(ui: &mut Ui) {
     }
     foot.cut_left(8.0);
     foot.cut_right(4.0);
-    ui.text(tr("Drag it anywhere"), rect(foot.x, foot.y + 3.0, foot.w, 19.0), 13.0, 600, c.text);
+    ui.text(tr("Drag it anywhere"), rect(foot.x, foot.y + 3.0, foot.w, 19.0), 11.5, 600, c.text);
     ui.text(&about(i), rect(foot.x, foot.y + 21.0, foot.w, 16.0), 11.5, 400, c.dim);
 }

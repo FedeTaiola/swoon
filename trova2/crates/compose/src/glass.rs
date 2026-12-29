@@ -275,6 +275,11 @@ impl Glass {
         v.StartAnimation(h!("Offset"), &x)
     }
 
+    /// The same for what is `w` wide and keeps to the upper edge, wherever that is on its way.
+    pub fn pin_top(&self, v: &ContainerVisual, w: f32) -> Result<()> {
+        v.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3(g.px - {w} * g.ax, g.py - g.h * g.ay, 0)")))?)
+    }
+
     fn numbers(&self, s: Shape) -> [f32; 5] {
         let (ax, ay) = self.anchor.get();
         [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]

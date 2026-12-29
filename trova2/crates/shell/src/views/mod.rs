@@ -1,9 +1,12 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
+pub mod assist;
 pub mod bar;
 pub mod clips;
 pub mod home;
+pub mod idea;
 pub mod menu;
 pub mod quick;
+pub mod saluti;
 pub mod settings;
 pub mod signs;
 pub mod start;
@@ -55,6 +58,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Home => tr("Home").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
+        What::Assist(_) => trova::due("Assistente", "Assistant").into(),
         What::Clips => tr("Clipboard").into(),
         What::Shot => tr("Screenshot").into(),
         What::Update => tr("New version").into(),
@@ -77,11 +81,14 @@ pub fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
-        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SECOND | SOUND | LISTS | NET | POWER | PRIVACY,
+        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
+        What::Island(I::Clock) => NOTES | CLOCK | SECOND | NET | SOUND | POWER | PRIVACY,
+        What::Assist(_) => PILL | UPDATE | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | SCREEN | VIEW,
         What::Island(I::Status) => NET | SOUND | POWER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
-        What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
+        What::Island(I::Apps) => APPS | ICONS | NOTES,
+        What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
@@ -102,6 +109,7 @@ pub fn topics(w: &What) -> u32 {
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
+        What::Settings(Page::Alerts) => VIEW | EDIT | ICONS | UPDATE | NOTES,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
 }
@@ -109,7 +117,7 @@ pub fn topics(w: &What) -> u32 {
 /// What a surface is, in two parts: the panel around the list, and the list in it. The month
 /// in Home is in neither: opening it only makes the panel taller, painted in place.
 pub struct Key {
-    shell: String,
+    pub shell: String,
     content: String,
 }
 
@@ -151,11 +159,16 @@ pub fn key(st: &State, w: &What) -> Key {
             format!("home{:?}", if st.tab == Tab::Link { Tab::Day } else { st.tab }),
             format!("{:?}{:?}", st.tab, st.picked),
         ),
+        What::Assist(t) => (format!("assist{:?}", assist::topic(st, *t)), String::new()),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}{}", start::searching(st), st.all_apps), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        // Here the sizes change under the finger.
+        What::Quick(Quick::Sizes) => ("quickSizes".into(), String::new()),
+        // A card that changes size changes the page.
+        What::Quick(q) => (format!("quick{q:?}{:?}", st.cfg.bar.cards), String::new()),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -168,11 +181,15 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
+        What::Assist(t) => {
+            let (w, h) = assist::size(st, sh, *t);
+            (w, h.min(ctx.h - 90.0))
+        }
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
-        What::Quick(q) => quick::size(st, ctx, *q),
+        What::Quick(_) => quick::size(st, ctx),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
@@ -191,11 +208,28 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
     t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
 }
 
+/// Whether a card of the left panel opens (or closes) between the two.
+pub fn unfolds(a: &What, b: &What) -> Option<bool> {
+    match (a, b) {
+        (What::Quick(Quick::Main), What::Quick(q)) if quick::fills(*q) => Some(true),
+        (What::Quick(q), What::Quick(Quick::Main)) if quick::fills(*q) => Some(false),
+        _ => None,
+    }
+}
+/// What an opened card shows besides its first lines.
+pub fn more(ui: &mut Ui, w: &What) {
+    if let What::Quick(q) = w {
+        quick::more(ui, *q)
+    }
+}
+
 /// Corner radius of the glass.
 pub fn radius(w: &What) -> f32 {
     match w {
         // Smoothed rectangles, as the taskbar of the first Trova had them.
-        What::Island(_) => 8.0,
+        What::Island(smooth_core::config::Island::Pill) => bar::H / 2.0,
+        // That of the desktop is cut by Windows, like every other.
+        What::Island(_) | What::Settings(_) => 8.0,
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
@@ -210,6 +244,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
+        What::Assist(t) => assist::draw(ui, *t),
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),
         What::Update => update::draw(ui),

@@ -6,7 +6,7 @@ use smooth_core::layout::land;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -354,9 +354,9 @@ pub fn is_shell(pid: u32) -> bool {
     unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut p)) };
     pid == 0 || pid == p
 }
-/// End a program, but never the desktop.
+/// End a program, but never the desktop, nor ourselves: the bar would go with the window of the settings.
 pub fn end_task(pid: u32) -> bool {
-    !is_shell(pid) && end(pid)
+    !is_shell(pid) && pid != std::process::id() && end(pid)
 }
 pub fn end(pid: u32) -> bool {
     unsafe {
@@ -531,8 +531,78 @@ pub fn hide_bubble(h: isize) {
     }
 }
 
+/// The pill tells what Windows would show in its banner, so the banner is moved off the screen. Nothing is changed
+/// in the settings: Windows puts the next banner back by itself, whether we are there or not.
+pub static BANNERS: AtomicBool = AtomicBool::new(false);
+/// When the one on show was given back, in seconds; 0 when it was not.
+static INSISTS: AtomicI64 = AtomicI64::new(0);
+const AWAY: i32 = -32000;
+/// Where the banner was, with its lower edge, before it was moved.
+static BANNER: std::sync::Mutex<Option<(isize, i32, i32)>> = std::sync::Mutex::new(None);
+
+/// The window Windows shows its banners in. The same program has larger ones, and one of a single pixel.
+fn is_banner(h: HWND) -> bool {
+    unsafe {
+        let mut r = RECT::default();
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        class(h) == "Windows.UI.Core.CoreWindow"
+            && GetWindowRect(h, &mut r).is_ok()
+            && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool()
+            && banner_size(r, m.rcMonitor)
+            && file_stem(&process_path(pid(h)).unwrap_or_default()).eq_ignore_ascii_case("ShellExperienceHost")
+    }
+}
+/// It starts without any height.
+fn banner_size(r: RECT, screen: RECT) -> bool {
+    let ((w, h), (sw, sh)) = ((r.right - r.left, r.bottom - r.top), (screen.right - screen.left, screen.bottom - screen.top));
+    w > 100 && w * 2 < sw && h * 3 < sh * 2
+}
+fn move_banner(h: HWND, x: i32, y: i32) {
+    unsafe {
+        // Not waiting: if the other program hangs, we must not hang with it.
+        let _ = SetWindowPos(h, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+}
+fn hide_banner(h: HWND) {
+    let mut r = RECT::default();
+    if INSISTS.load(Relaxed) != 0 {
+        return settle_banner(h, false);
+    }
+    if !BANNERS.load(Relaxed) || unsafe { GetWindowRect(h, &mut r) }.is_err() || r.left <= AWAY / 2 {
+        return;
+    }
+    *BANNER.lock().unwrap() = Some((id(h), r.left, r.bottom));
+    move_banner(h, AWAY, AWAY);
+}
+/// This one waits for an answer: give it back to Windows.
+pub fn return_banner() {
+    INSISTS.store(crate::util::now(), Relaxed);
+    let at = *BANNER.lock().unwrap();
+    if let Some((h, ..)) = at {
+        // Even if it still seems to be in its place: it may only be on its way out.
+        settle_banner(hwnd(h), true);
+    }
+}
+/// Back to where it was, above the bar. It grows after it has appeared, so this is asked again.
+fn settle_banner(h: HWND, always: bool) {
+    let Some((_, x, bottom)) = BANNER.lock().unwrap().filter(|b| b.0 == id(h)) else { return };
+    let mut r = RECT::default();
+    let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        if GetWindowRect(h, &mut r).is_err() || !GetMonitorInfoW(MonitorFromPoint(POINT { x, y: bottom - 1 }, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() {
+            return;
+        }
+    }
+    let bottom = bottom.min(m.rcWork.bottom);
+    if always || r.left <= AWAY / 2 || r.bottom > bottom {
+        move_banner(h, x, bottom - (r.bottom - r.top));
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
+    /// Windows has a notification to show.
+    Banner,
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
     List,
     /// Another process took the foreground.
@@ -555,6 +625,8 @@ thread_local! {
     static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The window of the banners, and what listens to it while it is on show.
+    static TOLD: Cell<(isize, Option<HWINEVENTHOOK>)> = const { Cell::new((0, None)) };
 }
 
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
@@ -570,6 +642,15 @@ pub fn watch(post: Post<Change>) {
             }
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
+            EVENT_OBJECT_UNCLOAKED if is_banner(h) => {
+                banner(h);
+                Change::Banner
+            }
+            EVENT_OBJECT_CLOAKED if TOLD.get().0 == id(h) => return forget_banner(),
+            EVENT_OBJECT_LOCATIONCHANGE if TOLD.get().0 == id(h) => {
+                // It gets its place only after it has appeared.
+                return hide_banner(h);
+            }
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
                 if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
@@ -595,6 +676,27 @@ pub fn watch(post: Post<Change>) {
             _ => Change::List,
         };
         tell(what);
+    }
+    fn banner(h: HWND) {
+        // Its words may have been read a moment before it appeared.
+        let insists = INSISTS.load(Relaxed);
+        forget_banner();
+        if crate::util::now() - insists <= 3 {
+            INSISTS.store(insists, Relaxed);
+        }
+        let e = EVENT_OBJECT_LOCATIONCHANGE;
+        let hook = unsafe { SetWinEventHook(e, e, None, Some(hook), pid(h), 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) };
+        TOLD.set((id(h), Some(hook)));
+        hide_banner(h);
+    }
+    fn forget_banner() {
+        INSISTS.store(0, Relaxed);
+        *BANNER.lock().unwrap() = None;
+        if let (_, Some(old)) = TOLD.replace((0, None)) {
+            unsafe {
+                let _ = UnhookWinEvent(old);
+            }
+        }
     }
     fn tell(what: Change) {
         POST.with_borrow(|p| {
@@ -706,6 +808,14 @@ mod tests {
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen));
         assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen));
         assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen));
+    }
+    #[test]
+    fn a_banner_is_neither_a_dot_nor_a_panel() {
+        let r = |left, top, w, h| RECT { left, top, right: left + w, bottom: top + h };
+        let screen = r(0, 0, 1280, 720);
+        assert!(banner_size(r(884, 668, 396, 0), screen) && banner_size(r(884, 468, 396, 200), screen));
+        assert!(!banner_size(r(0, 0, 1, 1), screen), "what the program keeps for itself");
+        assert!(!banner_size(r(884, 0, 396, 668), screen), "the list of notifications");
     }
     #[test]
     fn a_bubble_is_small() {

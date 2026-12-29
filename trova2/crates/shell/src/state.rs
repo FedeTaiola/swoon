@@ -1,8 +1,9 @@
 //! Everything the interface can show, and everything it can ask for.
+use smooth_compose::sea::Mood;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Island, Voice};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -27,6 +28,8 @@ pub enum What {
     Home,
     Start,
     Code,
+    /// The pill, opened: more about one thing.
+    Assist(Assist),
     /// What was copied, to choose from.
     Clips,
     /// The screenshot that was just taken.
@@ -47,6 +50,18 @@ pub enum What {
     Welcome(u8),
 }
 
+/// What the pill can be opened on. Codes and screenshots have panels of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Assist {
+    Rest,
+    Timer,
+    Volume,
+    Next,
+    Note,
+    Disk,
+    Screen,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
     Main,
@@ -59,6 +74,8 @@ pub enum Quick {
     Power,
     /// Programs in the background.
     Tray,
+    /// Where the cards get their sizes.
+    Sizes,
 }
 
 /// One that was played, or comes next.
@@ -85,6 +102,8 @@ pub enum Menu {
     Tray(Option<u32>, String),
     /// Asks before a program in the background is closed.
     Behind(String),
+    /// What the notifications of a program may do.
+    Voice(String),
     /// What to search for: since when, and in which order.
     When,
     Order,
@@ -95,7 +114,6 @@ pub enum Page {
     General,
     Look,
     Bar,
-    Home,
     Search,
     Alerts,
     Keys,
@@ -105,7 +123,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 10] = [Page::General, Page::Look, Page::Bar, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -147,6 +165,8 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    /// The size of a card of the left panel.
+    Card(smooth_core::config::Card),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,9 +193,13 @@ pub enum Claude {
 #[derive(Clone)]
 pub enum Act {
     None,
+    /// The size of a card of the left panel.
+    Size(smooth_core::config::Card, smooth_core::config::Span),
     Open(What),
     Toggle(What),
     Close,
+    /// The window of the settings goes to the bar.
+    Minimize,
     App(String),
     Windows(String),
     Launch(String),
@@ -184,6 +208,8 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    /// Give a pinned app this place among them.
+    StartPlace(String, usize),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -198,6 +224,8 @@ pub enum Act {
     Timer(i64),
     Focus,
     TimerPause,
+    /// So many seconds longer.
+    TimerMore(i64),
     TimerStop,
     Tab(Tab),
     /// Copy it and put it where the user was writing.
@@ -215,8 +243,16 @@ pub enum Act {
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
+    /// Hear no more of the program that sent this one.
+    Hush(String),
+    Voice(String, Voice),
     NotesClear,
     CopyCode,
+    /// Why the pill said this one, or no more of it.
+    Why(usize),
+    Quiet(usize),
+    /// No more of this proposal of the companion today.
+    NotNow(String),
     /// Show its month.
     Day(Date),
     /// Its events, or no longer.
@@ -275,7 +311,6 @@ pub enum Act {
     Autostart(bool),
     Claude(Claude),
     /// Ask for a new version now.
-    LookForUpdate,
     Update,
     ColorPicker,
     Quit,
@@ -348,6 +383,35 @@ pub struct Toast {
     pub until: Instant,
     /// Where a click leads.
     pub to: To,
+    /// It tells that something did not work.
+    pub failed: bool,
+    /// Until then the mark greets, then it makes room for who has written.
+    pub hello: Option<Instant>,
+}
+impl Toast {
+    /// How the mark feels about it, while it stands there.
+    pub fn mood(&self) -> Option<Mood> {
+        match self.hello {
+            _ if self.failed => Some(Mood::No),
+            Some(t) if t > Instant::now() => Some(Mood::Hello),
+            _ => None,
+        }
+    }
+}
+/// The time without a break after another look: five minutes away, or a computer that slept, end it.
+pub fn streak(so_far: i64, since_last: i64, idle: i64) -> i64 {
+    if idle >= 300 || since_last > 300 { 0 } else { so_far + since_last.max(0) }
+}
+/// Something the pill has said, to look up why.
+#[derive(Clone)]
+pub struct Told {
+    pub id: String,
+    pub glyph: char,
+    pub title: String,
+    pub at: i64,
+    pub why: String,
+    /// How not to hear it again.
+    pub stop: Option<(String, Act)>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
@@ -355,6 +419,8 @@ pub enum To {
     Sender,
     /// A thread of T3 Code.
     Thread(String),
+    /// What is left of an AI account.
+    Limits,
     Update,
 }
 
@@ -417,6 +483,8 @@ pub enum Pill {
     Media,
     /// When it starts, and its title.
     Next(i64, String),
+    /// The disk of Windows is nearly full.
+    Disk,
     Idle,
 }
 
@@ -457,6 +525,8 @@ pub struct State {
     pub queue: Vec<Song>,
     pub spotify: crate::spotify::Linked,
     pub levels: [f32; os::audio::BANDS],
+    /// How high the cards of the left panel are while their sizes change.
+    pub deck: Option<[f32; 5]>,
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
@@ -476,6 +546,8 @@ pub struct State {
     pub top: Vec<os::stats::Process>,
 
     pub notes: Vec<os::notify::Note>,
+    /// The numbers programs want on their icons, by the id they send notifications with.
+    pub badges: Vec<(String, u32)>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
@@ -483,6 +555,15 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// The notification the pill was opened on; it stays while the toast goes.
+    pub reading: Option<os::notify::Note>,
+    /// What is free on the disk of Windows, and all of it.
+    pub disk: Option<(u64, u64)>,
+    /// The last things the pill has said, newest first, and the one whose reason is on show. Only in memory.
+    pub told: Vec<Told>,
+    pub why: Option<usize>,
+    /// Which of the greetings it is; it goes on with every opening.
+    pub hello: usize,
     pub tray: Vec<os::tray::Icon>,
     /// The programs of these icons, once somebody wants to know.
     pub behind: Vec<Option<os::behind::Behind>>,
@@ -500,7 +581,10 @@ pub struct State {
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
-    pub recent: Vec<(String, String)>,
+    /// Documents opened last: name, path, when.
+    pub recent: Vec<(String, String, i64)>,
+    /// How many seconds somebody has been here without a break.
+    pub streak: i64,
     pub timer: Option<Timer>,
 
     // The interface itself.
@@ -581,6 +665,7 @@ impl State {
             queue: vec![],
             spotify: Default::default(),
             levels: Default::default(),
+            deck: None,
             sound: Default::default(),
             mixer: false,
             net: Default::default(),
@@ -597,11 +682,17 @@ impl State {
             traffic: Default::default(),
             top: vec![],
             notes: vec![],
+            badges: vec![],
             notes_denied: false,
             toast: None,
             code: None,
             shot: None,
             volume_until: None,
+            reading: None,
+            disk: None,
+            told: vec![],
+            why: None,
+            hello: (now / 60) as usize,
             tray: vec![],
             behind: vec![],
             weather: None,
@@ -618,6 +709,7 @@ impl State {
             wallpaper: None,
             wallpapers: vec![],
             recent: vec![],
+            streak: 0,
             timer: None,
             tab: Tab::Day,
             picked: None,
@@ -651,6 +743,10 @@ impl State {
             claude_ready: false,
             autostart: false,
         }
+    }
+    /// What to call the user: as chosen in the settings, or as the first Trova knew them, or as Windows does.
+    pub fn name(&self) -> &str {
+        [self.cfg.general.name.as_str(), &self.who.name, self.user.split(' ').next().unwrap_or("")].into_iter().find(|n| !n.is_empty()).unwrap_or("")
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
@@ -688,10 +784,22 @@ impl State {
     }
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
-        let (id, name) = (&n.aumid, &n.app);
+        self.sent_by(&n.aumid, &n.app)
+    }
+    fn sent_by(&self, id: &str, name: &str) -> String {
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
-        app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
+        app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).into()
+    }
+    /// The number on the icon of an app: its own if it has one, or else how many notifications wait.
+    pub fn count(&self, app: &str) -> u32 {
+        let counts = |id: &str, name: &str| self.cfg.alerts.voice(id) != Voice::Mute && self.sent_by(id, name) == app;
+        let own: Vec<u32> = self.badges.iter().filter(|b| counts(&b.0, "")).map(|b| b.1).collect();
+        if own.is_empty() {
+            self.notes.iter().filter(|n| counts(&n.aumid, &n.app)).count() as u32
+        } else {
+            own.iter().sum()
+        }
     }
     /// The program behind an icon near the clock.
     pub fn behind(&self, icon: usize) -> Option<&os::behind::Behind> {
@@ -746,12 +854,14 @@ impl State {
             Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer
+        } else if let Some((start, title)) = self.next_event().filter(|_| self.cfg.alerts.events) {
+            Pill::Next(start, title.into())
+        } else if self.disk_news() {
+            Pill::Disk
         } else if !self.cfg.bar.live {
             Pill::Idle
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
-        } else if let Some((start, title)) = self.next_event() {
-            Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
         } else if self.track.is_some() {
@@ -759,6 +869,18 @@ impl State {
         } else {
             Pill::Idle
         }
+    }
+    /// Less than a tenth is left.
+    pub fn disk_full(&self) -> bool {
+        self.disk.is_some_and(|(free, total)| free < total / 10)
+    }
+    /// It is, and nobody was told this week.
+    pub fn disk_news(&self) -> bool {
+        self.disk_full() && self.cfg.alerts.disk_seen.is_none_or(|d| d.add(7) <= self.today())
+    }
+    /// The timer goes on beside whatever else the pill has to say.
+    pub fn second_timer(&self) -> Option<&Timer> {
+        self.timer.as_ref().filter(|_| matches!(self.pill(), Pill::Toast | Pill::Shot | Pill::Code))
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {
@@ -778,12 +900,12 @@ impl State {
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
-    /// The first event starting within the hour, own ones included.
-    fn next_event(&self) -> Option<(i64, &str)> {
+    /// The first event starting within a quarter of an hour, own ones included.
+    pub fn next_event(&self) -> Option<(i64, &str)> {
         let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
         // Without a time they are kept at midnight.
         let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
-        events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
+        events.chain(own).filter(|e| (self.now - 300..=self.now + 900).contains(&e.0)).min_by_key(|e| e.0)
     }
     /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
     pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
@@ -804,8 +926,36 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    pub fn toast(st: &mut State, title: &str) {
+        let note = os::notify::Note { id: 1, app: "Mail".into(), aumid: "mail".into(), title: title.into(), body: title.into(), at: 0, face: None, link: None, insists: false };
+        st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender, failed: false, hello: None });
+    }
+    #[test]
+    fn a_chosen_program_has_a_number_on_its_icon() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        toast(&mut st, "x");
+        st.notes = vec![st.toast.take().unwrap().note];
+        st.cfg.alerts.others = Voice::Mute;
+        assert_eq!(st.count("mail"), 0, "not chosen yet");
+        st.cfg.alerts.apps.entry("mail".into()).or_default().voice = Voice::Count;
+        assert_eq!(st.count("mail"), 1);
+        st.badges = vec![("mail".into(), 4), ("other".into(), 9)];
+        assert_eq!((st.count("mail"), st.count("other")), (4, 0));
+        st.badges[0].1 = 0;
+        assert_eq!(st.count("mail"), 0, "read elsewhere");
+    }
+    #[test]
+    fn the_name_chosen_in_the_settings_wins() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.user = "Ada Lovelace".into();
+        assert_eq!(st.name(), "Ada");
+        st.who.name = "Countess".into();
+        assert_eq!(st.name(), "Countess");
+        st.cfg.general.name = "Lady A".into();
+        assert_eq!(st.name(), "Lady A");
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
@@ -830,6 +980,10 @@ mod tests {
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
     }
     #[test]
+    fn a_break_ends_the_streak() {
+        assert_eq!((streak(100, 60, 10), streak(100, 60, 299), streak(100, 60, 300), streak(100, 4000, 0), streak(100, -5, 0)), (160, 160, 0, 0, 100));
+    }
+    #[test]
     fn a_holiday_lasts_all_day() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
@@ -841,19 +995,47 @@ mod tests {
         assert!(st.agenda(d.add(2)).is_empty());
     }
     #[test]
+    fn the_pill_says_the_most_pressing_thing_first() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let soon = Instant::now() + Duration::from_secs(60);
+        assert_eq!(st.pill(), Pill::Idle);
+        st.disk = Some((5, 100));
+        assert_eq!(st.pill(), Pill::Disk);
+        st.cfg.alerts.disk_seen = Some(st.today().add(-6));
+        assert_eq!(st.pill(), Pill::Idle, "seen this week");
+        st.cfg.alerts.disk_seen = Some(st.today().add(-7));
+        assert_eq!(st.pill(), Pill::Disk);
+        st.cfg.alerts.disk_seen = None;
+        st.now = Date::new(2026, 12, 24).at(600);
+        st.own = vec![OwnEvent { title: "Dentist".into(), start: st.now + 600 }];
+        assert!(matches!(st.pill(), Pill::Next(..)));
+        st.timer = Some(Timer { total: 60, ends: soon, paused: None, focus: false });
+        assert!(st.pill() == Pill::Timer && st.second_timer().is_none(), "once is enough");
+        st.code = Some(Code { digits: "482913".into(), from: String::new(), copied: false, until: soon });
+        assert!(st.pill() == Pill::Code && st.second_timer().is_some());
+        st.shot = Some(Shot { id: 1, until: soon, away: false });
+        assert_eq!(st.pill(), Pill::Shot);
+        st.volume_until = Some(soon);
+        assert!(st.pill() == Pill::Volume && st.second_timer().is_none());
+    }
+    #[test]
     fn the_pill_shows_events_of_your_own() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
         let own = |title: &str, start| OwnEvent { title: title.into(), start };
-        st.now = d.at(14 * 60 + 30);
+        st.now = d.at(14 * 60 + 40);
+        assert_eq!(st.pill(), Pill::Idle);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
-        assert_eq!(st.pill(), Pill::Idle, "the clock stays");
-        st.cfg.bar.live = true;
+        assert_eq!(st.pill(), Pill::Idle, "too early");
+        st.now = d.at(14 * 60 + 45);
         assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));
+        st.cfg.alerts.events = false;
+        assert_eq!(st.pill(), Pill::Idle, "not wanted");
+        st.cfg.alerts.events = true;
         st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false, ..Default::default() }];
         assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
         // One without a time is kept at midnight, and does not start then.
-        st.now = d.at(23 * 60 + 30);
+        st.now = d.at(23 * 60 + 50);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
     }

@@ -118,6 +118,63 @@ impl Frame {
     }
 }
 
+/// A card that grows out of its place: what is on it is cut to its shape, and its ground and rim
+/// follow. Until it has covered the others it is opaque.
+pub struct Card {
+    pub visual: ContainerVisual,
+    backing: ShapeVisual,
+    fill: ShapeVisual,
+    rim: ShapeVisual,
+    geo: CompositionRoundedRectangleGeometry,
+}
+impl Card {
+    /// `line`: how thick the rim is and its colour.
+    pub fn new(gfx: &Gfx, behind: Color, fill: Color, line: (f32, Color)) -> Result<Card> {
+        let c = &gfx.compositor;
+        let visual = c.CreateContainerVisual()?;
+        let geo = c.CreateRoundedRectangleGeometry()?;
+        visual.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+        let sheet = |fill: Option<Color>| -> Result<ShapeVisual> {
+            let (v, s) = (c.CreateShapeVisual()?, c.CreateSpriteShapeWithGeometry(&geo)?);
+            match fill {
+                Some(col) => s.SetFillBrush(&c.CreateColorBrushWithColor(ui_color(col))?)?,
+                None => {
+                    // Half of it is cut away.
+                    s.SetStrokeThickness(line.0 * 2.0)?;
+                    s.SetStrokeBrush(&c.CreateColorBrushWithColor(ui_color(line.1))?)?;
+                }
+            }
+            v.Shapes()?.Append(&s)?;
+            visual.Children()?.InsertAtTop(&v)?;
+            Ok(v)
+        };
+        let (backing, fill, rim) = (sheet(Some(behind))?, sheet(Some(fill))?, sheet(None)?);
+        backing.SetOpacity(0.0)?;
+        Ok(Card { visual, backing, fill, rim, geo })
+    }
+    /// How large the page is on which it moves.
+    pub fn size(&self, w: f32, h: f32) -> Result<()> {
+        [&self.backing, &self.fill, &self.rim].into_iter().try_for_each(|v| v.SetSize(v2(w, h)))
+    }
+    /// Lay something on it, under the rim.
+    pub fn put(&self, v: &ContainerVisual) -> Result<()> {
+        self.visual.Children()?.InsertBelow(v, &self.rim)
+    }
+    /// Take this shape, from wherever it is now.
+    pub fn go(&self, r: Rect, radius: f32, on: Option<Spring>) -> Result<()> {
+        self.geo.SetCornerRadius(v2(radius, radius))?;
+        if on.is_none() {
+            self.geo.SetOffset(v2(r.x, r.y))?;
+            self.geo.SetSize(v2(r.w, r.h))?;
+        }
+        Frame::parts(r).into_iter().try_for_each(|(n, v)| go(&self.geo, n, None, v, on, Duration::ZERO))
+    }
+    /// Whether nothing shines through.
+    pub fn solid(&self, on: bool, time: Duration, after: Duration) -> Result<()> {
+        fade(&self.backing, (!on).then_some(1.0), if on { 1.0 } else { 0.0 }, time, after)
+    }
+}
+
 /// Bars that dance to the music.
 pub struct Wave {
     pub visual: ShapeVisual,

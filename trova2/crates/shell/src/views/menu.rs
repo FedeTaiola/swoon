@@ -3,6 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::config::Voice;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
@@ -76,6 +77,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            if super::start::pinned(st).iter().skip(1).any(|p| p == id) {
+                v.push(i(g::PIN, super::trova::due("Metti in cima", "Move to the top"), Act::StartPlace(id.clone(), 0)));
+            }
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
@@ -90,6 +94,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::Behind(exe) => {
             let first = Item { glyph: QUESTION, label: close_question(st, exe), act: Act::None, bad: false };
             vec![Some(first), None, bad(g::CLOSE, tr("Close"), Act::EndBehind(exe.clone())), i(NONE, tr("Cancel"), Act::None)]
+        }
+        Menu::Voice(id) => {
+            let now = st.cfg.alerts.voice(id);
+            let mut v: Vec<_> = Voice::ALL.iter().rev().map(|x| i(if *x == now { g::CHECK } else { NONE }, super::settings::voice(*x).1, Act::Voice(id.clone(), *x))).collect();
+            v.extend([None, i(g::SETTINGS, super::trova::due("Gestisci tutte le app…", "Manage all apps…"), Act::Open(What::Settings(Page::Alerts)))]);
+            v
         }
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]

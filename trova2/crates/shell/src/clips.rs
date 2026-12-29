@@ -242,7 +242,7 @@ impl App {
         match clip {
             Some(c) => clipboard::write(self.link_host(), &c),
             None => {
-                self.say(tr("It is no longer there"), tr("The file was moved or deleted"));
+                self.fail(tr("It is no longer there"), tr("The file was moved or deleted"));
                 false
             }
         }

@@ -569,6 +569,14 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.PopAxisAlignedClip() }
         }
     }
+    /// Everything up to `unveil` is seen only so much.
+    pub fn veil(&mut self, opacity: f32) {
+        let layer = D2D1_LAYER_PARAMETERS1 { contentBounds: r(self.seen), maskTransform: Matrix3x2::identity(), opacity, ..Default::default() };
+        unsafe { self.dc.PushLayer(&layer, None) }
+    }
+    pub fn unveil(&mut self) {
+        unsafe { self.dc.PopLayer() }
+    }
     /// What `draw` paints stays inside a rounded rectangle; `clip` would let it out at the corners.
     pub fn inside(&self, a: Rect, radius: f32, draw: impl FnOnce()) {
         let shape = unsafe { self.gfx.factory.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: radius, radiusY: radius }) };

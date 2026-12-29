@@ -132,7 +132,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
-        Island::ScreenTime => screen(ui, a),
+        Island::ScreenTime => screen(ui, a, false),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
             a.cut_top(4.0);
@@ -393,7 +393,8 @@ fn streak(st: &State, today: Date) -> u64 {
     (start..400i64).take_while(|i| n(today.add(-i)) > 0).count() as u64
 }
 
-fn screen(ui: &mut Ui, mut a: Rect) {
+/// `page`: it is one of the assistant, which has a way back.
+pub fn screen(ui: &mut Ui, mut a: Rect, page: bool) {
     let (st, c) = (ui.st, ui.c);
     let today = st.today();
     let day = today.add(st.screen_day);
@@ -410,6 +411,10 @@ fn screen(ui: &mut Ui, mut a: Rect) {
         -1 => tr("Yesterday").to_string(),
         _ => smooth_core::i18n::long_date(day),
     };
+    if page {
+        super::assist::back(ui, rect(h.x - 6.0, h.y, 30.0, h.h));
+        h.cut_left(30.0);
+    }
     ui.text(tr("Screen time"), h, 15.0, 600, c.text);
     let mut t = a.cut_top(60.0);
     ui.text(&span(st.screen.total(day)), rect(t.x, t.y, t.w, 34.0), 28.0, 600, c.text);

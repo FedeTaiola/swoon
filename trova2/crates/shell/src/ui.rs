@@ -1,6 +1,7 @@
 //! The controls. A view is a function that draws itself and says what can be clicked;
 //! anything that has to move is declared here and carried out by the compositor.
 use crate::state::*;
+use smooth_compose::sea::{self, Mood};
 use smooth_compose::{Align, Bitmap, Painter, TextStyle};
 use smooth_core::color::{Color, Palette};
 use smooth_core::{rect, Rect};
@@ -34,6 +35,7 @@ pub mod g {
     pub const PIN: char = '\u{E718}';
     pub const UNPIN: char = '\u{E77A}';
     pub const CLOSE: char = '\u{E711}';
+    pub const MINIMIZE: char = '\u{E921}';
     pub const CHECK: char = '\u{E73E}';
     pub const RIGHT: char = '\u{E76C}';
     pub const LEFT: char = '\u{E76B}';
@@ -135,14 +137,24 @@ pub struct Sprite {
     /// How far it is turned around its upright axis: 1 shows its right side further away.
     pub tilt: f32,
 }
+impl Sprite {
+    /// The wide sea is the head of its panel, not something that lies on it.
+    pub fn heads(&self) -> bool {
+        matches!(self.draw, Drawn::Sea(_)) && self.r.w > self.r.h
+    }
+}
 #[derive(Clone)]
 pub enum Drawn {
     Icon(Rc<Bitmap>, f32),
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
+    /// How many notifications wait.
+    Count(u32),
     /// The mark of Start.
     Mark,
+    /// The mark of the app, which has moods.
+    Sea(Mood),
     /// The cover of a song, and whether an empty one shows the note.
     Cover(Option<Rc<Bitmap>>, bool),
 }
@@ -152,7 +164,9 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
+            (Drawn::Count(a), Drawn::Count(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Sea(a), Drawn::Sea(b)) => a == b,
             (Drawn::Cover(a, x), Drawn::Cover(b, y)) => {
                 x == y
                     && match (a, b) {
@@ -163,6 +177,19 @@ impl PartialEq for Drawn {
             _ => false,
         }
     }
+}
+
+/// How a card that fills the page goes back to its place among the others.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hinge {
+    pub from: Rect,
+    pub to: Rect,
+    /// How much lower its first line stands when it is closed.
+    pub shift: f32,
+    /// The arrow, closed and open.
+    pub arrow: (Rect, Rect),
+    /// It paints its own ground, a picture.
+    pub over: bool,
 }
 
 /// Everything a view declares besides what it paints.
@@ -181,6 +208,8 @@ pub struct Out {
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
+    /// This page is one card that has grown out of a place.
+    pub hinge: Option<Hinge>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
 }
@@ -309,7 +338,18 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.p.fill(r, 12.0, self.c.well);
-        let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
+        let inner = r.inset(3.0, 3.0);
+        let mut cells = inner.columns(items.len(), 3.0);
+        let wide: Vec<f32> = items.iter().map(|i| self.p.measure(&i.0, 12.5, 600) + 10.0).collect();
+        if cells.iter().zip(&wide).any(|(c, w)| c.w < *w) {
+            // Not of one size then: what is left over is shared.
+            let more = (inner.w - 3.0 * (items.len() - 1) as f32 - wide.iter().sum::<f32>()) / items.len() as f32;
+            let mut x = inner.x;
+            for (c, w) in cells.iter_mut().zip(&wide) {
+                (c.x, c.w) = (x, w + more);
+                x += c.w + 3.0;
+            }
+        }
         for ((label, on, act), cell) in items.iter().zip(cells) {
             if *on {
                 self.p.fill(cell, 9.5, self.c.raised);
@@ -416,11 +456,22 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// A number on its ground; more than nine need a wider one.
+pub fn count_width(n: u32) -> f32 {
+    if n > 9 { 19.0 } else { 14.0 }
+}
+pub fn count(p: &Painter, c: &Palette, n: u32, r: Rect) {
+    p.fill(r, r.h / 2.0, c.accent);
+    let s = if n > 9 { "9+".to_string() } else { n.to_string() };
+    p.text(&s, r, Ui::style(9.5, 600, c.on_accent, Align::Center));
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Count(n) => count(p, c, *n, r),
         Drawn::Cover(b, note) => {
             use smooth_core::tavolozza::{AZZURRO, BLU};
             let q = r.h * 40.0 / 288.0;
@@ -435,6 +486,7 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
             // A thread of light on the edge.
             p.stroke(r.inset(0.5, 0.5), q - 0.5, 1.0, Color::WHITE.alpha(0.35));
         }
+        Drawn::Sea(m) => sea::still(p, r, *m),
         Drawn::Mark => (0..4).for_each(|i| pane(p, c, i, pane_at(i, r))),
     }
 }

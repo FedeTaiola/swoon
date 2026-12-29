@@ -78,10 +78,12 @@ pub fn draw(ui: &mut Ui) {
         _ => {}
     }
     let [mut top, m, e] = parts(ui.p.area());
-    let half = (top.w - AIR) / 2.0;
-    strip(ui, top.cut_left(half));
-    top.cut_left(AIR);
-    bell(ui, top);
+    if ui.st.cfg.home.notifications {
+        let half = (top.w - AIR) / 2.0;
+        bell(ui, top.cut_right(half));
+        top.cut_right(AIR);
+    }
+    strip(ui, top);
     month(ui, m);
     card(ui, e);
     if ui.st.tab == Tab::Link {
@@ -598,11 +600,10 @@ fn bell(ui: &mut Ui, r: Rect) {
     ui.spot(r, &name, CARD, Act::Tab(Tab::Notes));
 }
 fn notes(ui: &mut Ui) {
-    let (st, c) = (ui.st, ui.c);
+    let st = ui.st;
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(40.0);
     a.cut_top(6.0);
-    ui.icon_button(head.cut_right(38.0).center(38.0, 38.0), g::SETTINGS, due("Impostazioni delle notifiche", "Notification settings"), Act::Url("ms-settings:notifications".into()));
     if !st.notes.is_empty() {
         head.cut_right(4.0);
         let t = if st.clearing.is_some() { tr("Cancel") } else { due("Cancella tutte", "Clear all") };
@@ -677,6 +678,12 @@ fn note_list(ui: &mut Ui) {
                 h.cut_left(4.0);
                 ui.sender(v[0], h.cut_left(20.0).center(20.0, 20.0));
                 h.cut_left(9.0);
+                if !v[0].aumid.is_empty() {
+                    let t = super::settings::voice(st.cfg.alerts.voice(&v[0].aumid)).0;
+                    let w = ui.p.measure(t, 11.0, 400) + 20.0;
+                    pill(ui, h.cut_right(w).center(w, 24.0), t, false, Act::Open(What::Menu(Menu::Voice(v[0].aumid.clone()))));
+                    h.cut_right(4.0);
+                }
                 if v.len() > 1 {
                     ui.right(&v.len().to_string(), h.cut_right(26.0).inset(4.0, 0.0), 11.0, 400, c.dim);
                 }

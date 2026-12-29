@@ -37,21 +37,21 @@ pub fn card(ui: &Ui, r: Rect) {
     ui.p.fill(r, CARD, ui.c.card);
     ui.p.stroke(r.inset(0.5, 0.5), CARD - 0.5, 1.0, ui.c.line);
 }
-/// The little box with the arrow that opens a card. `over`: it lies on a picture.
+/// The arrow that opens a card: quiet, the whole card says the rest. `over`: it lies on a picture.
 pub fn chevron(ui: &Ui, r: Rect, open: bool, over: bool) {
-    let (bg, fg) = if over { (Color::BLACK.alpha(0.3), WHITE) } else { (ui.c.track, ui.c.text) };
-    ui.p.fill(r, 9.0, bg);
-    ui.p.icon(if open { g::UP } else { g::DOWN }, r, 10.0, fg);
+    ui.p.icon(if open { g::UP } else { g::DOWN }, r, 10.0, if over { WHITE.alpha(0.82) } else { ui.c.dim });
 }
-/// The first line of a card: sign, name, a value at the right and the arrow. All of it opens.
-pub fn head(ui: &mut Ui, r: Rect, glyph: char, name: &str, value: &str, open: bool, act: Act) {
+/// The first line of a card: sign, name, a value at the right and the arrow, which moves by itself when it opens.
+pub fn head(ui: &mut Ui, r: Rect, glyph: char, name: &str, value: &str, open: bool) {
     let c = ui.c;
     let mut a = r;
     a.cut_left(12.0);
     ui.p.icon(glyph, a.cut_left(22.0), 16.0, c.text);
     a.cut_left(9.0);
     let arrow = a.cut_right(36.0);
-    chevron(ui, rect(arrow.x, r.cy() - 14.0, 28.0, 28.0), open, false);
+    if !open {
+        chevron(ui, rect(arrow.x, r.cy() - 14.0, 28.0, 28.0), false, false);
+    }
     if !value.is_empty() {
         let w = ui.p.measure(value, 11.0, 400) + 2.0;
         a.cut_right(8.0);
@@ -59,7 +59,6 @@ pub fn head(ui: &mut Ui, r: Rect, glyph: char, name: &str, value: &str, open: bo
     }
     a.cut_right(8.0);
     ui.text(name, a, 12.0, 400, c.text);
-    ui.spot(r, name, CARD, act).detail = value.into();
 }
 /// A choice: white when it is the one.
 pub fn pill(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
@@ -77,7 +76,7 @@ pub fn pill(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
         s.role = Role::Radio(true);
     }
 }
-/// A slider: a groove with a white knob in a blue ring. 27 high, or the pointer takes it for a thin one.
+/// A slider: a groove with a white knob in a blue ring.
 pub fn knob(ui: &mut Ui, r: Rect, value: f32, label: &str, slide: Slide) {
     let c = ui.c;
     let v = value.clamp(0.0, 1.0);
@@ -85,7 +84,7 @@ pub fn knob(ui: &mut Ui, r: Rect, value: f32, label: &str, slide: Slide) {
     ui.p.fill(r, q, c.track);
     let x = r.x + q + (r.w - r.h) * v;
     ui.p.fill_gradient(rect(r.x, r.y, x + q - r.x, r.h), q, &[(0.0, c.fire.0), (1.0, c.fire.1)], true);
-    ui.p.circle(x, r.cy(), q - 3.5, WHITE);
+    ui.p.circle(x, r.cy(), q * 0.74, WHITE);
     let s = ui.spot(r, label, q, Act::Slide(slide));
     s.role = Role::Slider;
     s.glow = None;

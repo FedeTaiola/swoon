@@ -62,6 +62,10 @@ pub enum Ev {
     Ending,
     /// Another instance was started with this request.
     Call(Call),
+    /// The window of the settings is to be closed.
+    Shut(isize),
+    /// It was dragged: where its inside begins now.
+    Moved(isize, i32, i32),
     /// Files or text dragged over a window; `None` when it leaves.
     Drag(isize, Option<(i32, i32)>),
     Drop(isize, Vec<String>, Option<String>),
@@ -77,10 +81,12 @@ pub enum Call {
 
 thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
-    static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
+    static CURSOR: Cell<Cursor> = const { Cell::new(Cursor::Arrow) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
+    /// Of the window of the settings: how high the part is by which it is dragged, and how wide its buttons are.
+    static CAPTION: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
 }
 
@@ -112,11 +118,27 @@ pub fn next() -> Option<Ev> {
     }
     e
 }
-/// The pointer over text: a text cursor.
-pub fn text_cursor(on: bool) {
-    if TEXT_CURSOR.replace(on) != on {
+/// What the pointer looks like over a place.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Cursor {
+    Arrow,
+    Text,
+    /// Over an edge that can be dragged up and down.
+    Size,
+}
+impl Cursor {
+    fn id(self) -> PCWSTR {
+        match self {
+            Cursor::Arrow => IDC_ARROW,
+            Cursor::Text => IDC_IBEAM,
+            Cursor::Size => IDC_SIZENS,
+        }
+    }
+}
+pub fn cursor(c: Cursor) {
+    if CURSOR.replace(c) != c {
         unsafe {
-            if let Ok(c) = LoadCursorW(None, if on { IDC_IBEAM } else { IDC_ARROW }) {
+            if let Ok(c) = LoadCursorW(None, c.id()) {
                 SetCursor(Some(c));
             }
         }
@@ -180,7 +202,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Wheel(me, (w.0 >> 16) as i16 as i32, x, y));
             }
             WM_SETCURSOR => {
-                if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
+                if let Ok(c) = LoadCursorW(None, CURSOR.get().id()) {
                     SetCursor(Some(c));
                 }
                 return LRESULT(1);
@@ -283,15 +305,49 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
+/// The window of the settings: like any other to Windows, but all of it is ours to draw.
+unsafe extern "system" fn desk_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        let (x, y) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
+        match m {
+            WM_NCCALCSIZE if w.0 != 0 => LRESULT(0),
+            WM_NCHITTEST => {
+                let mut r = RECT::default();
+                let _ = GetWindowRect(h, &mut r);
+                let (high, wide) = CAPTION.get();
+                LRESULT(if y < r.top + high && x < r.right - wide { HTCAPTION } else { HTCLIENT } as isize)
+            }
+            WM_MOUSEACTIVATE => LRESULT(MA_ACTIVATE as isize),
+            WM_MOVE => {
+                if !IsIconic(h).as_bool() {
+                    push(Ev::Moved(id(h), x, y));
+                }
+                LRESULT(0)
+            }
+            WM_CLOSE => {
+                push(Ev::Shut(id(h)));
+                LRESULT(0)
+            }
+            // Alt alone would look for a menu bar.
+            WM_SYSCOMMAND if w.0 & 0xfff0 == SC_KEYMENU as usize && l.0 != ' ' as isize => LRESULT(0),
+            WM_SYSCOMMAND | WM_SYSKEYDOWN => DefWindowProcW(h, m, w, l),
+            _ => proc(h, m, w, l),
+        }
+    }
+}
+
 pub const CLASS: PCWSTR = w!("SwoonShell");
 const HOST: PCWSTR = w!("SwoonShellHost");
+const DESK: PCWSTR = w!("SwoonWindow");
 
 pub fn register() -> Result<()> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         IDS.set([RegisterWindowMessageW(w!("SHELLHOOK")), RegisterWindowMessageW(w!("TaskbarCreated")), call_message()]);
-        for name in [CLASS, HOST] {
-            let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
+        // The first icon of the program, for the window that has a place on the bar.
+        let icon = LoadIconW(Some(hi.into()), PCWSTR(1 as _)).unwrap_or_default();
+        for (name, f) in [(CLASS, proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), (HOST, proc), (DESK, desk_proc)] {
+            let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(f), hInstance: hi.into(), lpszClassName: name, hIcon: icon, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
             if RegisterClassW(&wc) == 0 {
                 return Err(Error::from_thread());
             }
@@ -342,6 +398,33 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         }
         Ok((id(show), id(input)))
     }
+}
+/// A window with a place on the bar, which can be dragged by its `top` pixels but for the `buttons` on the right.
+pub fn desk(title: &str, (x, y): (i32, i32), (w, h): (i32, i32), top: i32, buttons: i32) -> Result<isize> {
+    use windows::Win32::Graphics::Dwm::*;
+    CAPTION.set((top, buttons));
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        let d = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, DESK, &HSTRING::from(title), style, x, y, w, h, None, None, Some(hi.into()), None)?;
+        let set = |what, v: u32| {
+            let _ = DwmSetWindowAttribute(d, what, &v as *const _ as _, 4);
+        };
+        set(DWMWA_USE_HOSTBACKDROPBRUSH, 1);
+        set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0 as u32);
+        // Its glass has an edge of its own.
+        set(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+        // The frame was reckoned before the window could say that it wants none.
+        let _ = SetWindowPos(d, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        Ok(id(d))
+    }
+}
+/// Show it for the first time.
+pub fn present(h: isize) {
+    unsafe {
+        let _ = ShowWindow(hwnd(h), SW_SHOWNORMAL);
+    }
+    focus(h);
 }
 /// Move and resize a window without activating or redrawing it.
 pub fn place(h: isize, x: i32, y: i32, w: i32, h_px: i32) {
@@ -500,6 +583,23 @@ pub fn call(c: Call) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_window_is_dragged_by_its_top_and_closed_by_whoever_asks() {
+        register().unwrap();
+        let h = desk("Swoon", (100, 200), (880, 620), 58, 104).unwrap();
+        let send = |m, w, l| unsafe { SendMessageW(hwnd(h), m, Some(WPARAM(w)), Some(LPARAM(l))) }.0;
+        let at = |x: isize, y: isize| send(WM_NCHITTEST, 0, y << 16 | x) as u32;
+        assert_eq!([at(150, 210), at(100 + 880 - 50, 210), at(150, 300)], [HTCAPTION, HTCLIENT, HTCLIENT]);
+        let mut r = RECT::default();
+        unsafe { GetClientRect(hwnd(h), &mut r).unwrap() };
+        assert_eq!((r.right, r.bottom), (880, 620), "no frame of Windows");
+        while next().is_some() {}
+        // As the bar does it.
+        send(WM_SYSCOMMAND, SC_CLOSE as usize, 0);
+        assert_eq!(next(), Some(Ev::Shut(h)));
+        assert!(smooth_platform::wins::exists(h), "the program decides");
+        destroy(h);
+    }
     #[test]
     fn utf16_cursor_handles_cjk_and_surrogates() {
         assert_eq!(utf16_to_char_offset("hai'hao", 3), 3);

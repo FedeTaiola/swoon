@@ -6,6 +6,7 @@ use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::views::trova::due;
+use smooth_core::config::Voice;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -30,7 +31,7 @@ impl App {
     pub fn show_desktop(&mut self) {
         self.close(false);
         if !taskbar::toggle_desktop() {
-            self.say(tr("Show desktop"), tr("That did not work"));
+            self.fail(tr("Show desktop"), tr("That did not work"));
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
@@ -61,7 +62,9 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
+            Act::Close if self.shown.window.as_ref().is_some_and(|p| p.monitor == at.monitor) => self.shut(at.monitor),
             Act::Close => self.close(true),
+            Act::Minimize => wins::minimize(at.monitor),
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
@@ -84,9 +87,20 @@ impl App {
                 let mut v = crate::views::start::pinned(&self.st);
                 v.retain(|p| *p != id);
                 if on {
+                    if v.len() >= crate::views::start::MINE {
+                        let due = crate::views::trova::due;
+                        self.say(due("Aggiunta a Le tue app", "Added to Your apps"), due("È in Tutte le app: a sinistra è pieno", "It is in All apps: the left is full"));
+                    }
                     v.push(id);
                 }
                 self.set(|c| c.bar.start_pins = Some(v));
+            }
+            Act::StartPlace(id, to) => {
+                let mut v = crate::views::start::pinned(&self.st);
+                if let Some(from) = v.iter().position(|p| *p == id) {
+                    smooth_core::layout::move_item(&mut v, from, to);
+                    self.set(|c| c.bar.start_pins = Some(v));
+                }
             }
             Act::Uninstall(id) => {
                 self.expect();
@@ -117,12 +131,12 @@ impl App {
                 pids.dedup();
                 let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
                 if failed > 0 {
-                    self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
+                    self.fail(tr("Windows did not allow it"), &self.st.app_name(&id));
                 }
             }
             Act::EndProcess(pid) => {
                 if !wins::end_task(pid) {
-                    self.say(tr("Windows did not allow it"), "");
+                    self.fail(tr("Windows did not allow it"), "");
                 }
             }
             Act::Window(h) => {
@@ -158,6 +172,14 @@ impl App {
                         Some(left) => t.ends = Instant::now() + left,
                         None => t.paused = Some(t.left()),
                     }
+                }
+                self.cancel(Tick::Second);
+                self.dirty |= topic::TIMER;
+            }
+            Act::TimerMore(s) => {
+                if let Some(t) = &mut self.st.timer {
+                    let more = Duration::from_secs(s as u64);
+                    (t.total, t.ends, t.paused) = (t.total + s, t.ends + more, t.paused.map(|p| p + more));
                 }
                 self.cancel(Tick::Second);
                 self.dirty |= topic::TIMER;
@@ -213,15 +235,26 @@ impl App {
                 }
             }
             Act::NoteOpen(id) => {
-                let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
+                let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.reading.as_ref().filter(|n| n.id == id)).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
                 self.dismiss(id);
                 match note {
                     Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
                     Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
                     _ => {}
                 }
+                self.done_reading();
             }
-            Act::NoteDismiss(id) => self.dismiss(id),
+            Act::NoteDismiss(id) => {
+                self.dismiss(id);
+                self.done_reading();
+            }
+            Act::Voice(app, v) => self.set(|c| c.alerts.apps.entry(app).or_default().voice = v),
+            Act::Hush(app) => {
+                self.set(|c| c.alerts.apps.entry(app).or_default().voice = Voice::Mute);
+                self.st.toast = None;
+                self.dirty |= topic::NOTES;
+                self.done_reading();
+            }
             // Pressed again it means: no, keep them.
             Act::NotesClear => {
                 if self.st.clearing.take().is_some() {
@@ -232,6 +265,29 @@ impl App {
                     self.after(Tick::Clear, t.as_millis() as u64);
                 }
                 self.dirty |= topic::NOTES;
+            }
+            Act::Why(i) => {
+                self.st.why = (self.st.why != Some(i)).then_some(i);
+                self.dirty |= topic::VIEW;
+            }
+            Act::Quiet(i) if i < self.st.told.len() => {
+                self.st.why = None;
+                self.dirty |= topic::VIEW;
+                if let Some((_, act)) = self.st.told.remove(i).stop {
+                    return self.act(act, at);
+                }
+            }
+            Act::Quiet(_) => {}
+            Act::NotNow(id) => {
+                let day = self.st.today();
+                self.set(|c| {
+                    if id == crate::views::idea::DISK {
+                        c.alerts.disk_seen = Some(day);
+                    }
+                    c.alerts.not_now.retain(|_, d| *d == day);
+                    c.alerts.not_now.insert(id, day);
+                });
+                self.dirty |= topic::VIEW | topic::PILL;
             }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
@@ -390,6 +446,7 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
                 self.dirty |= topic::SOUND;
             }
+            Act::Size(card, span) => self.resize_card(card, span),
             Act::Mode(m) => {
                 self.st.mode = Some(m);
                 let _ = self.to.power.send(power::Pick::Mode(m));
@@ -492,7 +549,7 @@ impl App {
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
-                    self.say(tr("That did not work"), &e.message());
+                    self.fail(tr("That did not work"), &e.message());
                 }
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
@@ -502,7 +559,7 @@ impl App {
                 match &done {
                     Ok(()) if to == Claude::Code => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
                     Ok(()) => {}
-                    Err(e) => self.say(tr("That did not work"), e),
+                    Err(e) => self.fail(tr("That did not work"), e),
                 }
                 if done.is_ok() || to == Claude::Off {
                     self.set(|c| c.ai.claude = to != Claude::Off);
@@ -511,7 +568,6 @@ impl App {
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
-            Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
                     self.st.update.stage = Stage::Fetching(0.0);
@@ -603,7 +659,15 @@ impl App {
         self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
-        if self.panel() == Some(&What::Start) {
+        match self.panel() {
+            Some(What::Start) => self.close(true),
+            Some(What::Assist(_)) => self.open(What::Assist(Assist::Timer), None, None),
+            _ => {}
+        }
+    }
+    /// The pill was open on a notification that has been dealt with.
+    fn done_reading(&mut self) {
+        if self.panel() == Some(&What::Assist(Assist::Note)) {
             self.close(true);
         }
     }
@@ -712,7 +776,7 @@ impl App {
             Field::Calendar => {
                 let url = text.replacen("webcal://", "https://", 1);
                 if url.starts_with("http://") {
-                    self.say(tr("Only addresses that start with https:// work"), "");
+                    self.fail(tr("Only addresses that start with https:// work"), "");
                 } else if url.starts_with("https://") {
                     clear(self);
                     self.set_field(None);
@@ -727,7 +791,7 @@ impl App {
                 // Explorer copies paths in quotes.
                 let from = text.trim().trim_matches('"').to_string();
                 if from.starts_with("http://") {
-                    self.say(tr("Only addresses that start with https:// work"), "");
+                    self.fail(tr("Only addresses that start with https:// work"), "");
                 } else if from.starts_with("https://") || std::path::Path::new(&from).is_file() {
                     clear(self);
                     self.set_field(None);
@@ -737,7 +801,7 @@ impl App {
                         }
                     });
                 } else if !from.is_empty() {
-                    self.say(tr("There is no such file"), &from);
+                    self.fail(tr("There is no such file"), &from);
                 }
             }
             Field::Name | Field::Font | Field::Github => self.set_field(None),

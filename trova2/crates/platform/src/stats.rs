@@ -218,6 +218,13 @@ pub(crate) fn fixed() -> Vec<char> {
     let letters = (0..26u32).filter(|i| mask & (1 << i) != 0).map(|i| (b'A' + i as u8) as char);
     letters.filter(|l| unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) == FIXED }).collect()
 }
+/// How much is free on the disk Windows is on, and how much there is.
+pub fn system_disk() -> Option<(u64, u64)> {
+    let (mut free, mut total) = (0u64, 0u64);
+    let root = HSTRING::from(std::env::var("SystemDrive").unwrap_or("C:".into()) + "\\");
+    unsafe { GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None).ok()? };
+    (total > 0).then_some((free, total))
+}
 pub fn disks() -> Vec<Disk> {
     fixed()
         .into_iter()

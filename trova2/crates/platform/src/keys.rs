@@ -20,6 +20,8 @@ pub enum Key {
     Notifications,
     Tray,
     Search,
+    /// Win+C: the assistant.
+    Assist,
     /// Win+V: what was copied.
     Clips,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
@@ -277,6 +279,7 @@ impl Machine {
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
                     0x42 if !self.shift => Some(Key::Tray),
+                    0x43 if !self.shift => Some(Key::Assist),
                     0x4E if on.notes && !self.shift => Some(Key::Notifications),
                     // Win+Shift+S is a screenshot and stays with Windows.
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
@@ -553,6 +556,16 @@ mod tests {
         assert_eq!(v[3], Verdict { swallow: false, mask: true, key: None });
         // With nothing to show here, it stays with Windows.
         let v = run(&mut Machine::default(), &On { notes: false, ..ALL }, &[(LWIN, true), (0x4E, true), (0x4E, false), (LWIN, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn win_c_opens_the_assistant() {
+        const C: u16 = 0x43;
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (C, true), (C, false), (LWIN, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Assist) });
+        assert_eq!(v[3], Verdict { swallow: false, mask: true, key: None }, "start must not open afterwards");
+        // Without the Windows key of ours it stays with Windows.
+        let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(LWIN, true), (C, true), (C, false), (LWIN, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }
     #[test]

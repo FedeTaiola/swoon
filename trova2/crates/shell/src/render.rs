@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Card, Config, Island, Sender, Span, Voice};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -49,6 +49,10 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         if let Some(n) = val("apps").and_then(|n| n.parse().ok()) {
             st.tasks = st.tasks.iter().cycle().take(n).cloned().collect();
+        }
+        // The cards of the left panel from top to bottom, 0 small, 1 medium, 2 large: `cards=10212`.
+        for (c, s) in Card::ALL.iter().zip(val("cards").unwrap_or("").chars().filter_map(|s| s.to_digit(3))) {
+            st.cfg.bar.resize(*c, Span::ALL[s as usize]);
         }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
@@ -116,6 +120,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             return Some(vec![]);
         }
         "home" => What::Home,
+        "home-quiet" => {
+            st.cfg.home.notifications = false;
+            What::Home
+        }
         "month" => {
             st.picked = Some(st.day.add(3));
             What::Home
@@ -133,6 +141,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-six" | "all-mine" => {
+            let n = if name == "all-mine" { 7 } else { 6 };
+            st.cfg.bar.start_pins = Some(st.apps.iter().cycle().map(|a| a.id.clone()).take(n).collect());
+            st.all_apps = n == 7;
+            What::Start
+        }
         "all" => {
             st.all_apps = true;
             What::Start
@@ -197,6 +211,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
         "music" => What::Quick(Quick::Music),
+        "sizes" => What::Quick(Quick::Sizes),
         "screen" => What::Quick(Quick::Screen),
         "silence" => {
             (st.track, st.cover, st.soft) = (None, None, None);
@@ -262,22 +277,78 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
+            Some(("assist", a)) => {
+                (st.reading, st.disk) = (st.notes.first().cloned(), Some((88 << 30, 476 << 30)));
+                What::Assist(match a {
+                    "rest" => {
+                        for mode in ["shot", "disk", "code"] {
+                            match mode {
+                                "disk" => (st.code, st.disk) = (None, Some((18 << 30, 476 << 30))),
+                                _ => {}
+                            }
+                            st.told.extend(crate::views::assist::told(st));
+                        }
+                        st.told.dedup_by(|a, b| a.id == b.id);
+                        st.why = Some(0);
+                        Assist::Rest
+                    }
+                    // The first page: in the morning, after hours, late, with a full disk, with nothing to say.
+                    "morning" | "long" | "late" | "full" | "quiet" => {
+                        let (hour, day) = (match a { "morning" => 9, "late" => 22, _ => 15 }, st.today());
+                        st.now = day.at(hour * 60);
+                        match a {
+                            "long" => st.streak = 7800,
+                            "late" => st.own = vec![OwnEvent { title: "Analisi 2".into(), start: day.add(1).at(510) }],
+                            "full" => st.disk = Some((18 << 30, 476 << 30)),
+                            _ => {}
+                        }
+                        Assist::Rest
+                    }
+                    "timer" => {
+                        st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: false });
+                        Assist::Timer
+                    }
+                    "volume" => Assist::Volume,
+                    "next" => Assist::Next,
+                    "note" => Assist::Note,
+                    "disk" => {
+                        st.disk = Some((18 << 30, 476 << 30));
+                        Assist::Disk
+                    }
+                    "screen" => Assist::Screen,
+                    _ => return None,
+                })
+            }
             Some(("pill", mode)) => {
                 if mode != "music" {
                     st.track = None;
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
-                    "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
+                    "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender, failed: false, hello: None }),
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
+                    "idle" => {}
+                    "copied" => st.code = st.code.take().map(|c| Code { copied: true, ..c }),
+                    "failed" | "hello" => {
+                        st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender, failed: mode == "failed", hello: Some(soon) })
+                    }
+                    "disk" => st.disk = Some((18 << 30, 476 << 30)),
+                    "two" => {
+                        st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: false });
+                        st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender, failed: false, hello: None });
+                    }
                     "volume" => st.volume_until = Some(soon),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
                 }
                 st.cfg.alerts.agents = Agents::All;
-                if mode != "code" {
+                st.cfg.bar.live = matches!(mode, "music" | "agent" | "agents");
+                if mode != "next" {
+                    (st.events, st.own) = (vec![], vec![]);
+                }
+                if !matches!(mode, "code" | "copied") {
                     st.code = None;
                 }
                 if mode == "next" {
@@ -455,7 +526,15 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     let mut out = Out::default();
     p.inner(r, |p| {
         let mut ui = Ui::new(p, st, ctx);
+        if matches!(w, What::Quick(q) if views::quick::fills(*q) && *q != Quick::Music) {
+            let r = ui.p.area().inset(views::trova::PAD, views::trova::PAD);
+            views::trova::card(&mut ui, r);
+        }
         views::draw(&mut ui, w);
+        if let Some(h) = ui.out.hinge {
+            views::trova::chevron(&ui, h.arrow.1, true, h.over);
+            views::more(&mut ui, w);
+        }
         out = ui.out;
         if let Some((r, q)) = out.ring {
             p.stroke(r, q, 2.0, st.pal.accent);
@@ -526,8 +605,11 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, screen: (f32, f32
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    if !st.joined {
+                    if !st.joined && !(i == Island::Pill && st.pill() == Pill::Idle) {
                         glass(p, st, r, views::radius(&what));
+                    }
+                    if st.joined && i == Island::Apps {
+                        p.fill(layout::thread(r), 0.0, st.pal.text.alpha(0.35));
                     }
                     view(p, st, ctx, &what, r);
                 }
@@ -549,6 +631,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
+    for (id, name, voice) in [("MSEdge", "Mail", Voice::Speak), ("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Calendar", Voice::Count), ("news", "News", Voice::Mute), ("shop", "Shop", Voice::Mute)] {
+        cfg.alerts.apps.insert(id.into(), Sender { name: name.into(), voice });
+    }
     let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: "en", accent: None });
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
@@ -693,6 +778,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         at: utc - ago,
         face: None,
         link: None,
+        insists: false,
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),
@@ -751,8 +837,42 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
             st.screen.add(day.add(-d), a, 900 * (5 - i as i64) + d * 700);
         }
     }
-    st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
+    st.recent = vec![("Relazione.docx".into(), r"C:\Users\Public\Documents\Relazione.docx".into(), day.add(-1).at(1290))];
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
     st
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smooth_compose::sea::{Mood, Sea};
+    use windows::core::Interface;
+
+    /// Pictures only show it at rest; this lets the compositor move it, round and wide.
+    #[test]
+    fn the_sea_can_do_everything_in_both_shapes() -> Result<()> {
+        let _queue = unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED)?;
+            CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?
+        };
+        let gfx = Gfx::new()?;
+        for (w, h) in [(29.0, 29.0), (300.0, 104.0)] {
+            let mut sea = Sea::new(&gfx, w, h, 1.5)?;
+            // Once the wide one ran over the greeting below it.
+            if w > h {
+                let cut = sea.root.Children()?.into_iter().next().unwrap();
+                assert!(cut.Clip()?.cast::<windows::UI::Composition::InsetClip>().is_ok());
+                assert!((cut.Offset()?.Y + cut.Size()?.Y - h * 1.5).abs() < 0.01);
+            }
+            sea.unfold(true, Some(smooth_motion::Spring::new(15.0, 0.78)))?;
+            sea.dive()?;
+            for m in [Mood::Soon(20), Mood::Soon(9), Mood::Music, Mood::Happy, Mood::Hello, Mood::No, Mood::Calm] {
+                sea.mood(m, true)?;
+                sea.rise(true, true)?;
+                sea.rise(false, true)?;
+            }
+        }
+        Ok(())
+    }
 }

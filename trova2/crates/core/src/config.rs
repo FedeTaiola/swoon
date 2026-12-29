@@ -17,6 +17,22 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// The cards of the left panel, from top to bottom.
+    Card { Music, Links, Levels, Computer, Tray }
+);
+choice!(Span { Small, Medium, Large });
+choice!(
+    /// What the notifications of a program may do: wait in the list, count on its icon, or speak in the pill as well.
+    /// A program that was never heard of before starts with the first.
+    Voice { Mute, Count, Speak }
+);
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sender {
+    pub name: String,
+    pub voice: Voice,
+}
+choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
@@ -93,8 +109,10 @@ impl Engine {
 #[serde(rename_all = "kebab-case")]
 pub enum Island {
     Status,
+    /// The assistant, beside the Windows button.
     Pill,
     Apps,
+    Clock,
     Memory,
     Cpu,
     Disk,
@@ -112,6 +130,7 @@ impl Island {
         Island::Status,
         Island::Pill,
         Island::Apps,
+        Island::Clock,
         Island::Memory,
         Island::Cpu,
         Island::Disk,
@@ -123,9 +142,9 @@ impl Island {
         Island::Tray,
         Island::ShowDesktop,
     ];
-    /// The pill and the apps are the bar itself; the rest can be switched off.
+    /// These four are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Apps | Island::Status)
+        matches!(self, Island::Pill | Island::Apps | Island::Status | Island::Clock)
     }
 }
 
@@ -160,8 +179,6 @@ pub struct General {
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
-    /// Ask GitHub for new versions.
-    pub updates: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -176,7 +193,6 @@ pub struct Look {
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
-    pub marquee: bool,
     pub album_colour: bool,
 }
 
@@ -198,7 +214,7 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
-    /// Music, the next event and agents take the place of the clock, as in smooth.
+    /// The pill tells about music and agents too, as in smooth.
     pub live: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
@@ -208,9 +224,18 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Cards of the left panel that were given a size; the one touched last comes last.
+    pub cards: Vec<(Card, Span)>,
 }
 
 impl Bar {
+    pub fn span(&self, card: Card) -> Span {
+        self.cards.iter().rfind(|c| c.0 == card).map_or(Span::Medium, |c| c.1)
+    }
+    pub fn resize(&mut self, card: Card, span: Span) {
+        self.cards.retain(|c| c.0 != card);
+        self.cards.push((card, span));
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -232,12 +257,12 @@ impl Bar {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Home {
+    /// Music controls below the windows of an app.
     pub media: bool,
-    pub timer: bool,
+    /// Dragging something over the pill opens the clipboard.
     pub stash: bool,
-    pub todo: bool,
+    /// The bell in the right panel, and Win+N.
     pub notifications: bool,
-    pub calendar: bool,
     pub focus_minutes: i64,
 }
 
@@ -253,9 +278,6 @@ pub struct WeatherCfg {
 pub struct SearchCfg {
     pub engine: Engine,
     pub files: bool,
-    pub recent: bool,
-    /// Every app below the pins in Start; without it the search still finds them.
-    pub all_apps: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -268,7 +290,21 @@ pub struct Alerts {
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
-    pub muted: Vec<String>,
+    /// Tell of what is about to begin.
+    pub events: bool,
+    /// The day somebody was told that the disk is full and has seen it: that is enough for a week.
+    pub disk_seen: Option<crate::date::Date>,
+    /// What the companion proposed and was told «not now», and the day: enough for that day.
+    pub not_now: BTreeMap<String, crate::date::Date>,
+    /// The programs somebody has chosen something for, by their id.
+    pub apps: BTreeMap<String, Sender>,
+    /// What all the others may do. Whoever is new here hears them, as nobody has chosen yet.
+    pub others: Voice,
+}
+impl Alerts {
+    pub fn voice(&self, id: &str) -> Voice {
+        self.apps.get(id).map_or(self.others, |s| s.voice)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -318,7 +354,6 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
-            updates: false,
         }
     }
 }
@@ -332,7 +367,6 @@ impl Default for Look {
             font: "Poppins".into(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
-            marquee: true,
             album_colour: true,
         }
     }
@@ -342,7 +376,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Status, Apps, Pill],
+            order: vec![Status, Pill, Apps, Clock],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -359,12 +393,13 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            cards: vec![],
         }
     }
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, stash: true, notifications: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -374,12 +409,12 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true }
     }
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, events: true, disk_seen: None, not_now: BTreeMap::new(), apps: BTreeMap::new(), others: Voice::Speak }
     }
 }
 impl Default for Games {
@@ -439,6 +474,15 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
         };
+        if let Some(a) = t.get("alerts").and_then(|a| a.as_table()).filter(|a| !a.contains_key("others")) {
+            // The first version with three voices was silent until something was chosen; the one before had a list of the silent.
+            if a.contains_key("apps") {
+                c.alerts.others = Voice::Mute;
+            }
+            for id in a.get("muted").and_then(|m| m.as_array()).into_iter().flatten().filter_map(|m| m.as_str()) {
+                c.alerts.apps.entry(id.into()).or_default();
+            }
+        }
         c.repair();
         c
     }
@@ -458,13 +502,22 @@ impl Config {
         if place(&self.bar.order, Island::Status).is_none() {
             self.bar.order.insert(0, Island::Status);
         }
-        if place(&self.bar.order, Island::Pill).is_none() {
-            self.bar.order.push(Island::Pill);
+        if place(&self.bar.order, Island::Clock).is_none() {
+            // Up to 0.7 the pill was the clock as well. Now it speaks for itself, so it may do so.
+            match place(&self.bar.order, Island::Pill) {
+                Some(i) => self.bar.order[i] = Island::Clock,
+                None => self.bar.order.push(Island::Clock),
+            }
+            (self.alerts.in_pill, self.alerts.codes) = (true, true);
         }
         if place(&self.bar.order, Island::Apps).is_none() {
-            let at = place(&self.bar.order, Island::Pill).unwrap_or(0);
+            let at = place(&self.bar.order, Island::Clock).unwrap_or(0);
             self.bar.order.insert(at, Island::Apps);
         }
+        // The pill belongs to the Windows button, wherever the others are dragged.
+        self.bar.order.retain(|i| *i != Island::Pill);
+        let at = place(&self.bar.order, Island::Apps).unwrap_or(0);
+        self.bar.order.insert(at, Island::Pill);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -525,10 +578,35 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.tray_pins, ["guid:2222"]);
         c.bar.order.rotate_left(1);
+        c.repair();
         c.bar.toggle_tray_pin("guid:2222");
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn a_program_has_the_voice_that_was_chosen() {
+        let mut c = Config::parse("[alerts]\nmuted = [\"old\"]\n[alerts.apps.\"a.b!App\"]\nname = \"A\"\nvoice = \"speak\"\n");
+        assert_eq!((c.alerts.voice("a.b!App"), c.alerts.voice("new")), (Voice::Speak, Voice::Mute));
+        // On a new computer nobody has chosen yet, and what was silent in an older version stays so.
+        assert_eq!(Config::parse("").alerts.voice("new"), Voice::Speak);
+        let old = Config::parse("[alerts]\nmuted = [\"old\"]\n").alerts;
+        assert_eq!((old.voice("old"), old.voice("new")), (Voice::Mute, Voice::Speak));
+        c.alerts.apps.insert(r"{1A}\x\y.exe".into(), Sender { name: "Y".into(), voice: Voice::Count });
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).alerts, c.alerts);
+    }
+    #[test]
+    fn the_clock_of_an_older_version_keeps_its_place() {
+        use Island::*;
+        let mut c = Config::parse("[bar]\norder = [\"status\", \"apps\", \"cpu\", \"pill\"]\n[alerts]\nin_pill = false\ncodes = false\n");
+        assert_eq!(c.bar.order, [Status, Pill, Apps, Cpu, Clock]);
+        assert!(c.alerts.in_pill && c.alerts.codes);
+        // That happens once: what is switched off afterwards stays off.
+        c.alerts.in_pill = false;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.order = vec![Pill, Cpu, Status, Apps, Clock];
+        c.repair();
+        assert_eq!(c.bar.order, [Cpu, Status, Pill, Apps, Clock]);
     }
     #[test]
     fn languages_round_trip() {
@@ -543,7 +621,7 @@ mod tests {
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
         assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", Size::Normal));
-        for must in [Island::Pill, Island::Apps, Island::Status] {
+        for must in [Island::Pill, Island::Apps, Island::Status, Island::Clock] {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());

@@ -1,11 +1,12 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
-use crate::state::{Field, State, What};
-use crate::ui::{draw_sprite, pane, pane_at, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::state::{Assist, Field, Quick, State, What};
+use crate::ui::{draw_sprite, g, pane, pane_at, Ctx, Drawn, Hinge, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, soft_edges, Card, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
+use smooth_compose::sea::Sea;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
 use smooth_core::config::Edge;
@@ -226,6 +227,7 @@ struct Live {
     dot: Option<Frame>,
     /// The Windows logo comes in four pieces, so that each can move.
     panes: Vec<Layer>,
+    sea: Option<Sea>,
 }
 
 /// How far each pane of the logo is from its place.
@@ -255,11 +257,29 @@ pub enum Poke {
 pub const LEAP: f32 = 15.0;
 pub const STEP: f32 = 6.0;
 
+/// A page that is one card of the left panel, opened: how it gets back to its place.
+struct Fold {
+    card: Card,
+    /// What shows only when it is open.
+    late: Layer,
+    arrow: Layer,
+    hinge: Option<Hinge>,
+}
+
 /// One content of the glass. Another panel is a new page fading in; another list under the
 /// same chrome keeps this page and cross-fades only the list.
 pub struct Page {
     root: ContainerVisual,
     above: ContainerVisual,
+    /// The sea at the head of a panel. The glass cuts it, and it keeps to the upper edge while that grows.
+    head: ContainerVisual,
+    /// The pages of the left panel are one piece, so that an opened card can lie on the others.
+    pane: Option<ContainerVisual>,
+    fold: Option<Fold>,
+    /// Which one it is, to come back to it while it is still leaving.
+    shell: String,
+    /// How wide it was when it was tied to that edge; 0 when it is not.
+    headed: f32,
     chrome: Layer,
     size: Rect,
     body: Option<Body>,
@@ -282,16 +302,52 @@ pub struct Page {
 }
 
 impl Page {
-    fn new(cx: &Cx, glass: &Glass) -> Result<Page> {
+    fn new(cx: &Cx, glass: &Glass, what: &What) -> Result<Page> {
         let c = &cx.gfx.compositor;
-        let (root, above) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+        let (root, above, head) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let chrome = cx.gfx.layer()?;
         root.Children()?.InsertAtTop(&chrome.visual)?;
-        glass.content.Children()?.InsertAtTop(&root)?;
-        glass.above.Children()?.InsertAtTop(&above)?;
+        let (mut pane, mut fold) = (None, None);
+        match what {
+            What::Quick(q) => {
+                let v = if views::quick::fills(*q) {
+                    let p = &cx.st.pal;
+                    // A picture is its own ground.
+                    let (fill, line) = if *q == Quick::Music { (Color::BLACK.alpha(0.0), Color::WHITE.alpha(0.14)) } else { (p.card, p.line) };
+                    let card = Card::new(cx.gfx, p.tint.0.alpha(1.0), fill, (cx.scale, line))?;
+                    let (late, arrow) = (cx.gfx.layer()?, cx.gfx.layer()?);
+                    root.Children()?.InsertAtTop(&late.visual)?;
+                    let v = card.visual.clone();
+                    card.put(&root)?;
+                    card.put(&above)?;
+                    let holder = c.CreateContainerVisual()?;
+                    holder.Children()?.InsertAtTop(&arrow.visual)?;
+                    card.put(&holder)?;
+                    fold = Some(Fold { card, late, arrow, hinge: None });
+                    v
+                } else {
+                    let v = c.CreateContainerVisual()?;
+                    v.Children()?.InsertAtTop(&root)?;
+                    v.Children()?.InsertAtTop(&above)?;
+                    v
+                };
+                glass.content.Children()?.InsertAtTop(&v)?;
+                pane = Some(v);
+            }
+            _ => {
+                glass.content.Children()?.InsertAtTop(&head)?;
+                glass.content.Children()?.InsertAtTop(&root)?;
+                glass.above.Children()?.InsertAtTop(&above)?;
+            }
+        }
         Ok(Page {
+            pane,
+            fold,
+            shell: views::key(cx.st, what).shell,
             root,
             above,
+            head,
+            headed: 0.0,
             chrome,
             size: Rect::default(),
             body: None,
@@ -309,6 +365,82 @@ impl Page {
             held: None,
             out: Out::default(),
         })
+    }
+
+    /// Tie it to the resting edge of the glass.
+    fn pin(&self, glass: &Glass, w: f32, h: f32) -> Result<()> {
+        let Some(pane) = &self.pane else {
+            glass.pin(&self.root, w, h)?;
+            return glass.pin(&self.above, w, h);
+        };
+        for v in [&self.root, &self.above] {
+            v.SetSize(Vector2 { X: w, Y: h })?;
+        }
+        if let Some(f) = &self.fold {
+            f.card.size(w, h)?;
+        }
+        glass.pin(pane, w, h)
+    }
+    /// What fades when it comes and goes.
+    fn sheets(&self) -> Vec<&ContainerVisual> {
+        self.pane.as_ref().map_or_else(|| vec![&self.root, &self.above], |p| vec![p])
+    }
+    /// The topmost of what is painted; highlights lie on it.
+    fn paper(&self) -> &Layer {
+        self.fold.as_ref().map_or(&self.chrome, |f| &f.late)
+    }
+    /// Stand where the hinge says. The pictures that are on `other` too go to their place there.
+    fn pose(&self, cx: &Cx, other: Option<&Page>, open: bool, on: Option<Spring>) -> Result<()> {
+        let k = cx.scale;
+        let Some((f, h)) = self.fold.as_ref().and_then(|f| Some((f, f.hinge?))) else { return Ok(()) };
+        let (r, dx, dy) = if open { (h.to, 0.0, 0.0) } else { (h.from, h.from.x - h.to.x, h.from.y - h.to.y + h.shift) };
+        f.card.go(px(r, k), views::trova::CARD * k, on)?;
+        for v in [&self.root, &self.above] {
+            glide(v, (dx * k).round(), (dy * k).round(), on)?;
+        }
+        let a = px(if open { h.arrow.1 } else { h.arrow.0 }, k);
+        glide(&f.arrow.visual, a.x, a.y, on)?;
+        go(&f.arrow.visual, h!("RotationAngleInDegrees"), None, if open { 180.0 } else { 0.0 }, on, Duration::ZERO)?;
+        for (key, l) in &self.sprites {
+            let (Some((holder, pic)), Some(o)) = (&l.pic, other.and_then(|o| o.sprites.get(key))) else { continue };
+            let me = l.sprite.r;
+            let to = if open { me } else { o.sprite.r.offset(-dx, -dy) };
+            glide(holder, ((to.cx() - me.w / 2.0) * k).round(), ((to.cy() - me.h / 2.0) * k).round(), on)?;
+            if on.is_none() {
+                // What sets out next starts from here.
+                pic.visual.SetScale(Vector3 { X: to.w / me.w, Y: to.w / me.w, Z: 1.0 })?;
+            }
+            scale(&pic.visual, None, to.w / me.w, on, Duration::ZERO)?;
+        }
+        Ok(())
+    }
+    /// Grow out of its place on `other`, or go back there. Returns how long it is to be seen.
+    fn unfold(&self, cx: &Cx, other: &Page, open: bool, fresh: bool) -> Result<Duration> {
+        let (Some(f), Some(pane)) = (&self.fold, &self.pane) else { return Ok(Duration::ZERO) };
+        let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
+        let late = |open: bool| -> Result<()> {
+            let (from, to, time, after) = if open { (fresh.then_some(0.0), 1.0, into, out) } else { (None, 0.0, out, Duration::ZERO) };
+            fade(&f.late.visual, from, to, time, after)?;
+            self.body.as_ref().map_or(Ok(()), |b| fade(&b.clip, from, to, time, after))
+        };
+        late(open)?;
+        if open {
+            if fresh {
+                self.pose(cx, Some(other), false, None)?;
+            }
+            fade(pane, fresh.then_some(0.0), 1.0, out, Duration::ZERO)?;
+            f.card.solid(false, into, into)?;
+            self.pose(cx, Some(other), true, cx.motion.panel())?;
+            return Ok(Duration::ZERO);
+        }
+        f.card.solid(true, out / 2, Duration::ZERO)?;
+        let on = cx.motion.retreat();
+        self.pose(cx, Some(other), false, on)?;
+        let there = on.map_or(Duration::ZERO, |s| Duration::from_secs_f32(s.settle(0.004)));
+        // The music looks different when it is small, so it melts into that while it arrives.
+        let (time, after) = if f.hinge.is_some_and(|h| h.over) { (there / 2, there / 2) } else { (out, there) };
+        fade(pane, Some(1.0), 0.0, time, after)?;
+        Ok(time + after)
     }
 
     fn drop_part(&self, v: &impl Interface) {
@@ -332,8 +464,8 @@ impl Page {
         let p = px(at, k);
         if (p.w, p.h) != (self.size.w, self.size.h) {
             self.size = p;
-            glass.pin(&self.root, p.w, p.h)?;
-            glass.pin(&self.above, p.w, p.h)?;
+            self.pin(glass, p.w, p.h)?;
+            self.headed = 0.0;
             // These are as large as the page.
             for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
                 self.drop_part(&f.visual);
@@ -345,9 +477,37 @@ impl Page {
             views::draw(&mut ui, w);
             out = ui.out;
         })?;
+        let mut moved = false;
+        if let Some(f) = &mut self.fold {
+            let mut more = Out::default();
+            f.late.paint(at.w, at.h, k, |p| {
+                let mut ui = Ui::new(p, cx.st, cx.ctx);
+                views::more(&mut ui, w);
+                more = ui.out;
+            })?;
+            out.spots.append(&mut more.spots);
+            out.body = more.body;
+            if f.hinge != out.hinge || f.arrow.stale() {
+                f.hinge = out.hinge;
+                moved = true;
+                let over = out.hinge.is_some_and(|h| h.over);
+                f.arrow.paint(28.0, 28.0, k, |p| p.icon(g::DOWN, p.area(), 10.0, if over { Color::WHITE.alpha(0.82) } else { cx.st.pal.dim }))?;
+                f.arrow.visual.SetCenterPoint(Vector3 { X: 14.0 * k, Y: 14.0 * k, Z: 0.0 })?;
+            }
+        }
         self.out = out;
         self.parts(cx)?;
-        self.sprites(cx)?;
+        self.sprites(cx, w)?;
+        if moved {
+            self.pose(cx, None, true, None)?;
+        }
+        if self.headed != p.w && self.out.sprites.iter().any(|s| s.heads()) {
+            self.headed = p.w;
+            // What is said below the sea stays below it on the way.
+            for v in [&self.head, &self.root, &self.above] {
+                glass.pin_top(v, p.w)?;
+            }
+        }
         match self.out.body {
             Some((area, total)) => {
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
@@ -490,9 +650,9 @@ impl Page {
     }
 
     /// Match the sprites on screen with the ones the view declared: move, change, add, remove.
-    fn sprites(&mut self, cx: &Cx) -> Result<()> {
+    fn sprites(&mut self, cx: &Cx, w: &What) -> Result<()> {
         let k = cx.scale;
-        let kids = self.above.Children()?;
+        let (above, head) = (self.above.Children()?, self.head.Children()?);
         let list = std::mem::take(&mut self.out.sprites);
         let first = self.sprites.is_empty();
         let mut old = std::mem::take(&mut self.sprites);
@@ -500,8 +660,9 @@ impl Page {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
             let fresh = was.is_none();
-            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None, panes: vec![] });
+            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None, panes: vec![], sea: None });
             let q = r.h / 2.0;
+            let kids = if s.heads() { &head } else { &above };
             match &s.draw {
                 Drawn::Dot(col) => {
                     if live.dot.is_none() {
@@ -524,13 +685,14 @@ impl Page {
                         live.pic = Some((holder, l));
                     }
                     let (holder, l) = live.pic.as_ref().unwrap();
-                    if fresh || changed || l.stale() {
+                    let lost = l.stale();
+                    if fresh || changed || lost {
                         // Twice the pixels where the picture may grow.
                         let more = if s.magnify { 2.0 } else { 1.0 };
                         let mark = s.draw == Drawn::Mark;
                         l.paint(s.r.w, s.r.h, k * more, |p| {
                             let a = p.area();
-                            if !mark {
+                            if !mark && !matches!(s.draw, Drawn::Sea(_)) {
                                 draw_sprite(p, &cx.st.pal, &s.draw, a)
                             }
                         })?;
@@ -549,13 +711,25 @@ impl Page {
                             }
                             part(&live.panes, s.r, k, apart(self.open, self.near), None)?;
                         }
+                        if let Drawn::Sea(m) = s.draw {
+                            if fresh || lost || live.sprite.r.w != s.r.w {
+                                let sea = Sea::new(cx.gfx, s.r.w, s.r.h, k)?;
+                                l.visual.Children()?.RemoveAll()?;
+                                l.visual.Children()?.InsertAtTop(&sea.root)?;
+                                live.sea = Some(sea);
+                            }
+                            live.sea.as_mut().unwrap().mood(m, !cx.motion.reduced)?;
+                            if fresh && *w == What::Assist(Assist::Rest) && !cx.motion.reduced {
+                                live.sea.as_ref().unwrap().dive()?;
+                            }
+                        }
                         l.stretch()?;
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
                     }
                     if fresh {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw == Drawn::Mark { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        let ground = if matches!(s.draw, Drawn::Mark | Drawn::Sea(_)) { r.h / 2.0 } else { self.ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if matches!(s.draw, Drawn::Cover(..)) {
@@ -600,7 +774,8 @@ impl Page {
                 _ => continue,
             };
             fade(&v, None, 0.0, out, Duration::ZERO)?;
-            self.gone.push((self.above.clone(), v, Instant::now() + out));
+            let host = if l.sprite.heads() { &self.head } else { &self.above };
+            self.gone.push((host.clone(), v, Instant::now() + out));
         }
         self.out.sprites = list;
         Ok(())
@@ -694,7 +869,7 @@ impl Page {
         // Above what is painted, below what moves.
         let (host, above, x, y): (_, Visual, _, _) = match self.part(p) {
             Some(b) => (b.scroller.clone(), b.hover.visual.cast()?, x - b.area.x, y - b.area.y + b.scroll),
-            None => (self.root.clone(), self.chrome.visual.cast()?, x, y),
+            None => (self.root.clone(), self.paper().visual.cast()?, x, y),
         };
         let v = play::bloom(cx.gfx, px(r, k), q * k, (x * k, y * k), light, time)?;
         host.Children()?.InsertAbove(&v, &above)?;
@@ -716,7 +891,13 @@ impl Page {
         for (b, place) in [(&self.body, Place::Body as fn(usize) -> Place), (&self.grid, Place::Grid)] {
             if let Some(b) = b.as_ref().filter(|b| b.area.contains(x, y)) {
                 let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
-                return b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(place);
+                if let Some(i) = b.out.spots.iter().rposition(|s| s.r.contains(bx, by)) {
+                    return Some(place(i));
+                }
+                // Between the rows an opened card is still itself.
+                if self.fold.is_none() {
+                    return None;
+                }
             }
         }
         self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
@@ -775,6 +956,12 @@ impl Page {
         let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
         let start = p.and_then(|p| self.spot(p)?.pic.as_ref()).and_then(|key| self.sprites.get(key)).is_some_and(|l| l.sprite.draw == Drawn::Mark);
         self.greet(cx, start)?;
+        let at = p.and_then(|p| self.spot(p)?.pic.clone());
+        for (key, l) in &mut self.sprites {
+            if let Some(sea) = &mut l.sea {
+                sea.rise(at.as_ref() == Some(key), !cx.motion.reduced)?;
+            }
+        }
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
         let near = |f: &Frame, r: Rect| {
@@ -787,7 +974,7 @@ impl Page {
             Some((Place::Chrome(_), r, q)) => {
                 if self.hover.is_none() {
                     let f = Frame::new(cx.gfx, (self.size.w, self.size.h), 0.0, cx.st.pal.glow)?;
-                    self.root.Children()?.InsertAbove(&f.visual, &self.chrome.visual)?;
+                    self.root.Children()?.InsertAbove(&f.visual, &self.paper().visual)?;
                     self.hover = Some(f);
                 }
                 let f = self.hover.as_ref().unwrap();
@@ -876,21 +1063,34 @@ impl Page {
     }
 
     fn leave(&self, time: Duration) -> Result<()> {
-        fade(&self.root, None, 0.0, time, Duration::ZERO)?;
-        fade(&self.above, None, 0.0, time, Duration::ZERO)
+        fade(&self.head, None, 0.0, time, Duration::ZERO)?;
+        self.sheets().into_iter().try_for_each(|v| fade(v, None, 0.0, time, Duration::ZERO))
     }
     fn remove(&self, glass: &Glass) {
+        if let Some(p) = &self.pane {
+            let _ = glass.content.Children().and_then(|c| c.Remove(p));
+            return;
+        }
         let _ = glass.content.Children().and_then(|c| c.Remove(&self.root));
         let _ = glass.above.Children().and_then(|c| c.Remove(&self.above));
+        let _ = glass.content.Children().and_then(|c| c.Remove(&self.head));
+    }
+    fn surge(&self, open: bool, on: Option<Spring>) -> Result<()> {
+        self.sprites.values().filter(|l| l.sprite.heads()).filter_map(|l| l.sea.as_ref()).try_for_each(|s| s.unfold(open, on))
     }
     /// What is on the glass opens up together with it.
-    fn open_up(&self, cx: &Cx, glass: &Glass) -> Result<()> {
+    fn open_up(&self, cx: &Cx, glass: &Glass, still: bool) -> Result<()> {
         let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
         if into.is_zero() {
             return Ok(());
         }
         let (ax, ay) = glass.anchor();
-        for v in [&self.root, &self.above] {
+        for v in self.sheets() {
+            if still {
+                // The same cards under another light: one turns into the other.
+                fade(v, Some(0.0), 1.0, into, Duration::ZERO)?;
+                continue;
+            }
             fade(v, Some(0.0), 1.0, into, out.mul_f32(0.5))?;
             v.SetCenterPoint(Vector3 { X: self.size.w * ax, Y: self.size.h * ay, Z: 0.0 })?;
             zoom(v, Some(0.95), 1.0, into * 3)?;
@@ -930,7 +1130,7 @@ impl Surface {
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass, what)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -946,6 +1146,8 @@ impl Surface {
         if change == views::Change::InPlace && other && !views::flows(&self.what, what) {
             change = views::Change::Page;
         }
+        let turn = views::unfolds(&self.what, what);
+        let still = matches!((&self.what, what), (What::Quick(_), What::Quick(_)));
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
         if change == views::Change::Content {
@@ -953,26 +1155,68 @@ impl Surface {
             self.key = key;
             self.swapped = true;
             self.page.paint(cx, &self.glass, what, r, true)?;
+        } else if let (views::Change::Page, Some(open)) = (change, turn) {
+            // A card of the left panel opens or closes. Whichever page is still on its way out turns around.
+            let time = cx.motion.content_in().mul_f32(1.6);
+            let back = self.old.iter().position(|o| o.0.shell == key.shell).map(|i| self.old.remove(i).0);
+            let fresh = back.is_none();
+            let mut next = match back {
+                Some(p) => p,
+                None => Page::new(cx, &self.glass, what)?,
+            };
+            self.key = key;
+            next.paint(cx, &self.glass, what, r, false)?;
+            next.hover(cx, None)?;
+            next.focus(cx, what, None)?;
+            let was = std::mem::replace(&mut self.page, next);
+            let seen = if open {
+                self.page.unfold(cx, &was, true, fresh)?;
+                was.leave(time)?;
+                time
+            } else {
+                if let (true, Some(v)) = (fresh, &self.page.pane) {
+                    // It has been under the card all along.
+                    let kids = self.glass.content.Children()?;
+                    kids.Remove(v)?;
+                    kids.InsertAtBottom(v)?;
+                }
+                for v in self.page.sheets() {
+                    fade(v, fresh.then_some(0.0), 1.0, time, Duration::ZERO)?;
+                }
+                was.unfold(cx, &self.page, false, false)?
+            };
+            self.old.push((was, Instant::now() + seen));
         } else if change == views::Change::Page {
             self.key = key;
+            // A card that is still going back does not wait for its end.
+            let soon = cx.motion.content_out();
+            for (p, t) in self.old.iter_mut().filter(|o| o.0.fold.is_some()) {
+                p.leave(soon)?;
+                *t = (*t).min(Instant::now() + soon);
+            }
             let ring = self.page.ring.as_ref().and_then(|f| f.at());
-            let mut next = Page::new(cx, &self.glass)?;
+            let mut next = Page::new(cx, &self.glass, what)?;
             // The selection frame crosses over from the old page.
             if let Some(at) = ring {
                 let f = Frame::new(cx.gfx, (px(r, cx.scale).w, px(r, cx.scale).h), (2.0 * cx.scale).round(), cx.st.pal.accent)?;
                 f.go(at, 12.0 * cx.scale, None, Duration::ZERO)?;
                 next.root.Children()?.InsertAtTop(&f.visual)?;
                 next.size = px(r, cx.scale);
-                self.glass.pin(&next.root, next.size.w, next.size.h)?;
-                self.glass.pin(&next.above, next.size.w, next.size.h)?;
+                next.pin(&self.glass, next.size.w, next.size.h)?;
                 next.ring = Some(f);
             }
             next.paint(cx, &self.glass, what, r, false)?;
             let out = cx.motion.content_out();
-            next.open_up(cx, &self.glass)?;
+            next.open_up(cx, &self.glass, still)?;
             let was = std::mem::replace(&mut self.page, next);
-            was.leave(out)?;
-            self.old.push((was, Instant::now() + out));
+            if still {
+                let into = cx.motion.content_in();
+                was.sheets().into_iter().try_for_each(|v| fade(v, None, 0.0, into, into / 2))?;
+                self.old.push((was, Instant::now() + into * 3 / 2));
+            } else {
+                was.leave(out)?;
+                self.old.push((was, Instant::now() + out));
+            }
         } else if sized || other || dirty & views::topics(what) != 0 {
             self.page.paint(cx, &self.glass, what, r, false)?;
         }
@@ -984,15 +1228,17 @@ impl Surface {
         self.glass.move_to(from, None)?;
         self.glass.show()?;
         fade(&self.glass.root, Some(0.0), 1.0, cx.motion.content_out(), Duration::ZERO)?;
-        self.page.open_up(cx, &self.glass)?;
+        self.page.open_up(cx, &self.glass, false)?;
+        self.page.surge(true, cx.motion.panel())?;
         self.glass.move_to(self.shape(cx, self.rect), cx.motion.panel())
     }
     /// Go back into it.
     pub fn shrink(&self, cx: &Cx, into: Shape) -> Result<()> {
         let out = cx.motion.content_out();
-        for v in [&self.page.root, &self.page.above] {
+        for v in self.page.sheets() {
             fade(v, None, 0.0, out, Duration::ZERO)?;
         }
+        self.page.surge(false, cx.motion.retreat())?;
         self.glass.move_to(into, cx.motion.retreat())?;
         self.glass.melt(out, cx.motion.popover())
     }
@@ -1002,7 +1248,7 @@ impl Surface {
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }
-        let mut next = Page::new(cx, &self.glass)?;
+        let mut next = Page::new(cx, &self.glass, &self.what)?;
         next.paint(cx, &self.glass, &self.what, self.rect, false)?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
             b.resume(cx, &self.what, old.scroll)?;

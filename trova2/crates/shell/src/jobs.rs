@@ -46,6 +46,8 @@ pub enum Msg {
     Windows(os::wins::Change),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
+    /// A new picture on the screen, while the cards of the left panel change their sizes.
+    Frame,
     /// The pointer moves with something dragged out of the stash.
     Dragged,
     /// It has been let go; `true` when somebody took it.
@@ -59,7 +61,7 @@ pub enum Msg {
     /// What is pinned to the Windows taskbar.
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
-    Recent(Vec<(String, String)>),
+    Recent(Vec<(String, String, i64)>),
     Files(Box<Files>),
     Elsewhere(String, Vec<os::everything::Found>, u32),
     Habits(smooth_core::finder::Habits, smooth_core::finder::Habits),
@@ -301,7 +303,7 @@ pub fn describe(link: &Link, exe: String) {
 }
 pub fn recent(link: &Link) {
     let link = link.clone();
-    thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
+    thread("recent", move || link.send(Msg::Recent(os::apps::recent(12))));
 }
 pub fn wallpapers(link: &Link) {
     let link = link.clone();

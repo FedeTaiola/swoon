@@ -71,6 +71,17 @@ pub fn link(xml: &str) -> Option<String> {
     }
     attr(tag, "launch").filter(|l| is_link(l))
 }
+/// Calls, alarms and reminders wait for one of their own buttons, which only Windows has.
+pub fn insists(xml: &str) -> bool {
+    let Some(rest) = xml.find("<toast").map(|i| &xml[i + 6..]) else { return false };
+    let kind = end_of_tag(rest).and_then(|end| attr(&rest[..end], "scenario"));
+    kind.is_some_and(|k| ["incomingCall", "alarm", "reminder"].iter().any(|s| k.eq_ignore_ascii_case(s)))
+}
+/// The number a program asks to see on its icon. Some send a sign instead, which is no number.
+pub fn badge(xml: &str) -> Option<u32> {
+    let rest = &xml[xml.find("<badge")? + 6..];
+    attr(&rest[..end_of_tag(rest)?], "value")?.parse().ok()
+}
 /// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path.
 fn is_link(s: &str) -> bool {
     let Some((scheme, _)) = s.split_once(':') else { return false };
@@ -146,6 +157,16 @@ fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calls_and_alarms_stay_with_windows() {
+        assert!(insists("<toast launch='a>b' scenario=\"incomingCall\"><visual/></toast>") && insists("<toast scenario='alarm'/>"));
+        assert!(!insists("<toast scenario='urgent'/>") && !insists("<toast><visual><text>scenario='alarm'</text></visual></toast>") && !insists(""));
+    }
+    #[test]
+    fn a_number_for_the_icon() {
+        assert_eq!([r#"<badge value="4"/>"#, "<badge version='1' value='0'/>", r#"<badge value="away"/>"#, ""].map(badge), [Some(4), Some(0), None, None]);
+    }
     #[test]
     fn reads_the_words() {
         let xml = &r#"<toast launch="a>b"><visual><binding template="ToastGeneric"><text hint-maxLines="1"> Ola &amp; Jan </text><text/><text></text>

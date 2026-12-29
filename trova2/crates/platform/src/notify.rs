@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::Looks;
-use smooth_core::toast::{face, lines, link, Face};
+use smooth_core::toast::{badge, face, insists, lines, link, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -25,11 +25,15 @@ pub struct Note {
     pub face: Option<Face>,
     /// Where a click leads, when the notification says so itself.
     pub link: Option<String>,
+    /// It waits for one of its own buttons, as a call does.
+    pub insists: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// Windows does not let us read them.
     Denied,
+    /// The numbers programs want on their icons.
+    Badges(Vec<(String, u32)>),
     /// Everything there is, and which of it is new.
     All(Vec<Note>, Vec<u32>),
 }
@@ -57,6 +61,23 @@ fn stamp() -> Option<(Stamp, Option<Stamp>)> {
     Some((of(db.clone())?, of(db.with_extension("db-wal"))))
 }
 
+/// Which ones there are, from that same list. The official way can take several seconds to answer.
+fn listed() -> Option<Vec<u32>> {
+    const ALL: &CStr = c"SELECT Id FROM Notification WHERE Type = 'toast' AND (ExpiryTime = 0 OR ExpiryTime > ?1)";
+    let now = (crate::util::now() + 11_644_473_600) * 10_000_000;
+    Db::open(&database()?)?.rows(ALL, now)?.iter().map(|r| r.first()?.parse().ok()).collect()
+}
+/// What programs like WhatsApp tell Windows to show on their icons.
+fn badges() -> Option<Vec<(String, u32)>> {
+    const ALL: &CStr = c"SELECT h.PrimaryId, n.Payload FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Type = 'badge' ORDER BY h.PrimaryId";
+    let rows = Db::open(&database()?)?.rows(ALL, 0)?;
+    Some(rows.into_iter().filter_map(|r| <[String; 2]>::try_from(r).ok()).filter_map(|[id, xml]| Some((id, badge(&xml)?))).collect())
+}
+fn ids_of(l: &UserNotificationListener) -> Result<Vec<u32>> {
+    let list = l.GetNotificationsAsync(NotificationKinds::Toast)?.join()?;
+    Ok(list.into_iter().filter_map(|n| n.Id().ok()).collect())
+}
+
 /// Read them from the list that Windows itself keeps. The official way to the words of a notification brings
 /// some builds of Windows 11 down, along with whoever asked, as soon as there are three of them. It also leaves
 /// out the pictures. `None` when the list cannot be read or looks different than expected. `known` are those
@@ -78,6 +99,7 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
             at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
             face: face(&xml),
             link: link(&xml),
+            insists: insists(&xml),
         });
     }
     Some(out)
@@ -105,6 +127,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
         face: None,
         link: None,
+        insists: false,
     })
 }
 
@@ -129,6 +152,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             post(Event::Denied);
         }
         let mut last: Vec<Note> = vec![];
+        let mut told: Vec<(String, u32)> = vec![];
         // What there was at the last look, words or not.
         let (mut looked, mut late): (Vec<u32>, u32) = (vec![], 0);
         let mut seen: Option<HashSet<u32>> = None;
@@ -164,11 +188,14 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 looks.again();
                 continue;
             }
-            let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else {
+            if let Some(b) = badges().filter(|b| *b != told) {
+                told = b.clone();
+                post(Event::Badges(b));
+            }
+            let Some(ids) = listed().or_else(|| ids_of(&l).ok()) else {
                 looks.again();
                 continue;
             };
-            let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
             still_gone(&mut gone, &ids, cleared);
             cleared = false;
             if !forced && seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
@@ -181,7 +208,13 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     looks.again();
                     continue;
                 }
-                None => list.into_iter().filter_map(|n| ask(&n).ok()).collect(),
+                None => match l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) {
+                    Ok(list) => list.into_iter().filter_map(|n| ask(&n).ok()).collect(),
+                    Err(_) => {
+                        looks.again();
+                        continue;
+                    }
+                },
             };
             // One that is not written down yet is there the next time. If it never is, that is that.
             late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
@@ -213,6 +246,25 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
 mod tests {
     use super::*;
 
+    /// Shows no words, only what arrives.
+    #[test]
+    #[ignore = "for 14 seconds it looks at the notifications of this computer"]
+    fn what_arrives() {
+        let t = std::time::Instant::now();
+        let l = UserNotificationListener::Current().unwrap();
+        let mut ids = ids_of(&l).unwrap();
+        println!("{:?} the official way", t.elapsed());
+        let mut quick = listed().unwrap();
+        println!("{:?} from the list of Windows", t.elapsed());
+        (ids.sort(), quick.sort());
+        assert_eq!(ids, quick);
+        let _tx = start(std::sync::Arc::new(move |e| match e {
+            Event::Denied => println!("{:?} denied", t.elapsed()),
+            Event::Badges(b) => println!("{:?} {} programs with a number", t.elapsed(), b.len()),
+            Event::All(v, new) => println!("{:?} {} in all, new {:?}", t.elapsed(), v.len(), v.iter().filter(|n| new.contains(&n.id)).map(|n| (n.id, n.insists, n.title.len())).collect::<Vec<_>>()),
+        }));
+        std::thread::sleep(Duration::from_secs(14));
+    }
     #[test]
     fn cleared_notifications_stay_gone_until_windows_drops_them() {
         let mut gone = HashSet::new();

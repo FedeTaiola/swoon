@@ -123,12 +123,9 @@ pub fn bell(ui: &mut Ui, r: Rect) {
     let c = ui.c;
     let at = (r.x, r.cy() - 10.0);
     ui.p.vector("M10,2.4 A5.6,5.6 0 0 0 4.4,8 L4.4,11.2 L2.8,14.4 L17.2,14.4 L15.6,11.2 L15.6,8 A5.6,5.6 0 0 0 10,2.4 Z M8,17 A2.2,2.2 0 0 0 12,17", at, LINE, c.text);
-    let n = ui.st.notes.len();
-    if n > 0 {
-        let s = if n > 9 { "9+".to_string() } else { n.to_string() };
-        let w = if n > 9 { 19.0 } else { 14.0 };
-        let b = rect(r.right() - w, r.cy() - 13.0, w, 14.0);
-        ui.p.fill(b, 7.0, c.accent);
-        ui.center(&s, b, 9.5, 600, c.on_accent);
+    let n = ui.st.notes.len() as u32;
+    if n > 0 && ui.st.cfg.home.notifications {
+        let w = crate::ui::count_width(n);
+        crate::ui::count(ui.p, &c, n, rect(r.right() - w, r.cy() - 13.0, w, 14.0));
     }
 }
