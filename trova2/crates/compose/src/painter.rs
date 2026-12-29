@@ -257,6 +257,46 @@ fn v2(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
 
+/// The shape of a drawing written as in XAML (`M L C A Z`, absolute), with its origin at `at`.
+pub(crate) fn drawing(factory: &ID2D1Factory1, data: &str, at: (f32, f32), filled: bool) -> Option<ID2D1PathGeometry1> {
+    let p = |x: f32, y: f32| v2(at.0 + x, at.1 + y);
+    unsafe {
+        let g = factory.CreatePathGeometry().ok()?;
+        let s = g.Open().ok()?;
+        let mut open = false;
+        for (c, n) in steps(data) {
+            match (c, &n[..]) {
+                ('M', &[x, y]) => {
+                    if open {
+                        s.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                    s.BeginFigure(p(x, y), if filled { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
+                    open = true;
+                }
+                ('L', &[x, y]) => s.AddLine(p(x, y)),
+                ('C', &[a, b, c, d, x, y]) => s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(a, b), point2: p(c, d), point3: p(x, y) }),
+                ('A', &[rx, ry, turn, large, sweep, x, y]) => s.AddArc(&D2D1_ARC_SEGMENT {
+                    point: p(x, y),
+                    size: D2D_SIZE_F { width: rx, height: ry },
+                    rotationAngle: turn,
+                    sweepDirection: if sweep != 0.0 { D2D1_SWEEP_DIRECTION_CLOCKWISE } else { D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE },
+                    arcSize: if large != 0.0 { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+                }),
+                ('Z', &[]) => {
+                    s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    open = false;
+                }
+                _ => debug_assert!(false, "not a step: {c} {n:?}"),
+            }
+        }
+        if open {
+            s.EndFigure(D2D1_FIGURE_END_OPEN);
+        }
+        s.Close().ok()?;
+        Some(g)
+    }
+}
+
 impl<'a> Painter<'a> {
     pub(crate) fn new(dc: &'a ID2D1DeviceContext, gfx: &'a Gfx, base: Matrix3x2, scale: f32, size: (f32, f32)) -> Self {
         unsafe {
@@ -341,39 +381,7 @@ impl<'a> Painter<'a> {
         }
     }
     fn trace(&self, data: &str, at: (f32, f32), width: Option<f32>, b: &ID2D1Brush) {
-        let p = |x: f32, y: f32| v2(at.0 + x, at.1 + y);
-        let g = self.path(|s| unsafe {
-            let mut open = false;
-            for (c, n) in steps(data) {
-                match (c, &n[..]) {
-                    ('M', &[x, y]) => {
-                        if open {
-                            s.EndFigure(D2D1_FIGURE_END_OPEN);
-                        }
-                        s.BeginFigure(p(x, y), if width.is_some() { D2D1_FIGURE_BEGIN_HOLLOW } else { D2D1_FIGURE_BEGIN_FILLED });
-                        open = true;
-                    }
-                    ('L', &[x, y]) => s.AddLine(p(x, y)),
-                    ('C', &[a, b, c, d, x, y]) => s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(a, b), point2: p(c, d), point3: p(x, y) }),
-                    ('A', &[rx, ry, turn, large, sweep, x, y]) => s.AddArc(&D2D1_ARC_SEGMENT {
-                        point: p(x, y),
-                        size: D2D_SIZE_F { width: rx, height: ry },
-                        rotationAngle: turn,
-                        sweepDirection: if sweep != 0.0 { D2D1_SWEEP_DIRECTION_CLOCKWISE } else { D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE },
-                        arcSize: if large != 0.0 { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
-                    }),
-                    ('Z', &[]) => {
-                        s.EndFigure(D2D1_FIGURE_END_CLOSED);
-                        open = false;
-                    }
-                    _ => debug_assert!(false, "not a step: {c} {n:?}"),
-                }
-            }
-            if open {
-                s.EndFigure(D2D1_FIGURE_END_OPEN);
-            }
-        });
-        if let Some(g) = g {
+        if let Some(g) = drawing(&self.gfx.factory, data, at, width.is_none()) {
             unsafe {
                 match width {
                     Some(w) => self.dc.DrawGeometry(&g, b, w, &self.gfx.shared.round),
@@ -580,7 +588,14 @@ impl<'a> Painter<'a> {
     /// What `draw` paints stays inside a rounded rectangle; `clip` would let it out at the corners.
     pub fn inside(&self, a: Rect, radius: f32, draw: impl FnOnce()) {
         let shape = unsafe { self.gfx.factory.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: radius, radiusY: radius }) };
-        let Some(shape) = shape.ok().and_then(|s| s.cast::<ID2D1Geometry>().ok()) else { return draw() };
+        self.within(a, shape.ok().and_then(|s| s.cast().ok()), draw)
+    }
+    /// The same inside a drawing written as for `vector`, filled.
+    pub fn inside_path(&self, a: Rect, data: &str, draw: impl FnOnce()) {
+        self.within(a, drawing(&self.gfx.factory, data, (0.0, 0.0), true).and_then(|s| s.cast().ok()), draw)
+    }
+    fn within(&self, a: Rect, shape: Option<ID2D1Geometry>, draw: impl FnOnce()) {
+        let Some(shape) = shape else { return draw() };
         let mut layer = D2D1_LAYER_PARAMETERS1 {
             contentBounds: r(a),
             geometricMask: std::mem::ManuallyDrop::new(Some(shape)),

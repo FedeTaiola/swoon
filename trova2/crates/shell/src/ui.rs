@@ -140,10 +140,12 @@ pub struct Sprite {
     pub tilt: f32,
 }
 impl Sprite {
-    /// The wide sea is the head of its panel, not something that lies on it.
+    /// The wide sea is the head of its panel, not something that lies on it; so is what stands in its sky. The glass
+    /// cuts both while it grows.
     pub fn heads(&self) -> bool {
-        matches!(self.draw, Drawn::Sea(_)) && self.r.w > self.r.h
+        matches!(self.draw, Drawn::Sea(_)) && self.r.w > self.r.h || self.key == Self::IN_THE_SKY
     }
+    pub const IN_THE_SKY: &'static str = "gear";
 }
 #[derive(Clone)]
 pub enum Drawn {
@@ -295,12 +297,20 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.spot(r, label, r.h / 2.0, act)
     }
     pub fn button(&mut self, r: Rect, glyph: Option<char>, label: &str, kind: Kind, act: Act) -> &mut Spot {
+        self.button_as(r, glyph, label, kind, act, 14.0, 600)
+    }
+    /// The same with less round corners and thin letters.
+    pub fn slim(&mut self, r: Rect, glyph: Option<char>, label: &str, kind: Kind, act: Act) -> &mut Spot {
+        self.button_as(r, glyph, label, kind, act, 8.0, 400)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn button_as(&mut self, r: Rect, glyph: Option<char>, label: &str, kind: Kind, act: Act, round: f32, weight: u16) -> &mut Spot {
         let (bg, fg) = match kind {
             Kind::Primary => (Color::BLACK.alpha(0.0), self.c.on_fire),
             Kind::Normal => (self.c.track, self.c.text),
             Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
         };
-        let q = (r.h / 2.0).min(14.0);
+        let q = (r.h / 2.0).min(round);
         if matches!(kind, Kind::Primary) {
             self.p.fill_slant(r, q, self.c.fire.0, self.c.fire.1);
         }
@@ -308,13 +318,13 @@ impl<'a, 'p> Ui<'a, 'p> {
         match glyph {
             Some(gl) if label.is_empty() => self.p.icon(gl, r, 14.0, fg),
             Some(gl) => {
-                let w = self.p.measure(label, 13.0, 600) + 22.0;
+                let w = self.p.measure(label, 13.0, weight) + 22.0;
                 let mut row = r.center(w.min(r.w - 12.0), r.h);
                 self.p.icon(gl, row.cut_left(16.0), 14.0, fg);
                 row.cut_left(6.0);
-                self.text(label, row, 13.0, 600, fg);
+                self.text(label, row, 13.0, weight, fg);
             }
-            None => self.center(label, r.inset(8.0, 0.0), 13.0, 600, fg),
+            None => self.center(label, r.inset(8.0, 0.0), 13.0, weight, fg),
         }
         self.spot(r, label, q, act)
     }

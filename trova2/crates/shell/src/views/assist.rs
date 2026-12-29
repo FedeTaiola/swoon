@@ -18,8 +18,13 @@ pub const W: f32 = 300.0;
 const PAD: f32 = 16.0;
 const HEAD: f32 = 50.0;
 /// The sea over the first page, and what is said below it.
-const SEA_H: f32 = 104.0;
+const SEA_H: f32 = 112.0;
 const SAID: f32 = 58.0;
+/// More room where a number is the news.
+const NUMBER: f32 = 22.0;
+/// The thin line over what it noticed, and one of the two bars.
+const EDGE: f32 = 24.0;
+const BAR: f32 = 20.0;
 const ROW: f32 = 36.0;
 /// The name of a group, and a line of what was told.
 const GROUP: f32 = 26.0;
@@ -302,9 +307,10 @@ pub fn size(st: &State, sh: &Shared, t: Assist) -> (f32, f32) {
             let told = if st.told.is_empty() { 0.0 } else { GROUP + LINE * st.told.len() as f32 };
             let buttons = if idea.is_some() { BUTTON + 10.0 } else { 0.0 };
             let timer = if st.timer.is_some() { ROW } else { 0.0 };
-            let noticed = super::idea::noticed(st, idea.as_ref()).map_or(0.0, |_| GROUP + LINE);
+            let noticed = super::idea::noticed(st, idea.as_ref()).map_or(0.0, |n| EDGE + if n.bars.is_some() { 2.0 * BAR } else { LINE - 8.0 });
+            let number = if idea.as_ref().is_some_and(|i| i.number) { NUMBER } else { 0.0 };
             // It begins at the very top, without a margin.
-            SEA_H - PAD + SAID + buttons + timer + noticed + told + st.why.and_then(|i| st.told.get(i)).map_or(0.0, |t| why_height(sh, t))
+            SEA_H - PAD + SAID + number + buttons + timer + noticed + told + st.why.and_then(|i| st.told.get(i)).map_or(0.0, |t| why_height(sh, t))
         }
         Assist::Timer => HEAD + 42.0 + 8.0 + 16.0 + BUTTON,
         Assist::Volume => HEAD + 27.0 + 40.0 * st.sound.sessions.len().min(5) as f32 + if st.sound.sessions.is_empty() { 0.0 } else { 10.0 },
@@ -404,8 +410,8 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, sub: &str) -> Rect {
     let s = r.cut_left(38.0);
     r.cut_left(11.0);
     // Rather a little smaller than cut off.
-    let size = (14.0 * r.w / (ui.p.measure(title, 14.0, 600) + 2.0)).clamp(11.5, 14.0);
-    ui.text(title, rect(r.x, r.y, r.w, 21.0), size, 600, ui.c.text);
+    let size = (15.0 * r.w / (ui.p.measure(title, 15.0, 400) + 2.0)).clamp(11.5, 15.0);
+    ui.text(title, rect(r.x, r.y, r.w, 21.0), size, 400, ui.c.text);
     ui.text(sub, rect(r.x, r.y + 20.0, r.w, 17.0), 11.5, 400, ui.c.dim);
     s
 }
@@ -430,6 +436,25 @@ fn bar(ui: &Ui, r: Rect, v: f32, warn: bool, c: &Palette) {
     }
 }
 
+/// A day over the usual one: how long each is, and how much.
+fn compare(ui: &mut Ui, r: Rect, two: &[(&'static str, i64); 2], n: &super::idea::Noticed, act: Act) {
+    let c = ui.c;
+    let wide = |f: &dyn Fn(&(&'static str, i64)) -> f32| f(&two[0]).max(f(&two[1])).ceil() + 2.0;
+    let name = wide(&|b| ui.p.measure(b.0, 12.0, 400));
+    let time = wide(&|b| ui.p.measure(&smooth_core::i18n::span(b.1), 12.0, 400));
+    let most = two[0].1.max(two[1].1).max(1) as f32;
+    let mut a = r;
+    for (i, (what, secs)) in two.iter().enumerate() {
+        let mut l = a.cut_top(BAR);
+        let col = if i == 0 { c.text } else { c.dim };
+        ui.text(what, l.cut_left(name), 12.0, 400, col);
+        ui.right(&smooth_core::i18n::span(*secs), l.cut_right(time), 12.0, 400, col);
+        let l = l.inset(12.0, 0.0);
+        ui.p.fill(rect(l.x, l.cy() - 2.0, (l.w * *secs as f32 / most).max(4.0), 4.0), 2.0, if i == 0 { c.accent } else { c.faint });
+    }
+    ui.spot(r.inset(-6.0, -3.0), &n.words, 8.0, act).detail = n.value.clone();
+}
+
 pub fn draw(ui: &mut Ui, t: Assist) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
@@ -438,10 +463,13 @@ pub fn draw(ui: &mut Ui, t: Assist) {
             let idea = super::idea::idea(st);
             mark(ui, rect(0.0, 0.0, W, SEA_H), idea.as_ref().map(|i| i.mood).filter(|m| *m != Mood::Calm).unwrap_or(at_ease(st)));
             a.cut_top(SEA_H - PAD);
-            let mut top = a.cut_top(SAID);
-            let gear = top.cut_right(32.0);
-            ui.icon_button(rect(gear.x, gear.y + 13.0, 32.0, 32.0), g::SETTINGS, due("Impostazioni di Swoon", "Settings of Swoon"), Act::Open(What::Settings(Page::General)));
-            top.cut_right(6.0);
+            let number = idea.as_ref().is_some_and(|i| i.number);
+            let (big, line) = if number { (40.0, 46.0) } else { (20.0, 26.0) };
+            let top = a.cut_top(SAID + if number { NUMBER } else { 0.0 });
+            // In the sky, away from the words. The sea lies over everything that is painted here.
+            let gear = rect(W - 39.0, 7.0, 32.0, 32.0);
+            ui.out.sprites.push(Sprite { key: Sprite::IN_THE_SKY.into(), r: gear.center(16.0, 16.0), draw: Drawn::Sign(g::SETTINGS, Color::WHITE.alpha(0.8)), magnify: false, tilt: 0.0 });
+            ui.spot(gear, due("Impostazioni di Swoon", "Settings of Swoon"), 16.0, Act::Open(What::Settings(Page::General)));
             let (title, sub) = match &idea {
                 Some(i) => (i.title.clone(), i.sub.clone()),
                 None => {
@@ -451,21 +479,29 @@ pub fn draw(ui: &mut Ui, t: Assist) {
                 }
             };
             // Rather a little smaller than cut off.
-            let size = (16.0 * top.w / (ui.p.measure(&title, 16.0, 600) + 2.0)).clamp(12.5, 16.0);
-            ui.text(&title, rect(top.x, top.y + 10.0, top.w, 24.0), size, 600, c.text);
-            ui.text(&sub, rect(top.x, top.y + 33.0, top.w, 18.0), 12.5, 400, c.dim);
+            let size = (big * top.w / (ui.p.measure(&title, big, 400) + 2.0)).clamp(12.5, big);
+            ui.text(&title, rect(top.x, top.y + 2.0, top.w, line), size, 400, c.text);
+            ui.text(&sub, rect(top.x, top.y + 2.0 + line, top.w, 18.0), 12.5, 400, c.dim);
             if let Some(i) = &idea {
-                let two = a.cut_top(BUTTON).columns(2, 8.0);
-                ui.button(two[0], None, i.yes.0, Kind::Primary, i.yes.1.clone());
-                ui.button(two[1], None, due("Non ora", "Not now"), Kind::Normal, Act::NotNow(i.id.clone()));
+                let (mut r, no) = (a.cut_top(BUTTON), due("Non ora", "Not now"));
+                let less = r.cut_right(ui.p.measure(no, 13.0, 400).ceil() + 30.0);
+                r.cut_right(8.0);
+                ui.slim(r, None, i.yes.0, Kind::Primary, i.yes.1.clone());
+                ui.slim(less, None, no, Kind::Quiet, Act::NotNow(i.id.clone()));
                 a.cut_top(10.0);
             }
             if let Some(t) = &st.timer {
                 row(ui, a.cut_top(ROW), g::TIMER, word(t), &left(t), false, Act::Open(What::Assist(Assist::Timer)));
             }
-            if let Some((words, value)) = super::idea::noticed(st, idea.as_ref()) {
-                group(ui, &mut a, due("Ho notato", "I noticed"));
-                row(ui, a.cut_top(LINE), g::SCREEN, &words, &value, false, Act::Open(What::Assist(Assist::Screen)));
+            if let Some(n) = super::idea::noticed(st, idea.as_ref()) {
+                let edge = a.cut_top(EDGE);
+                ui.p.fill(rect(edge.x, edge.y + 8.0, edge.w, 1.0), 0.0, c.line);
+                let act = Act::Open(What::Assist(Assist::Screen));
+                match &n.bars {
+                    Some(two) => compare(ui, a.cut_top(2.0 * BAR), two, &n, act),
+                    // It has air of its own.
+                    None => row(ui, a.cut_top(LINE - 8.0).offset(0.0, -4.0), g::SCREEN, &n.words, &n.value, false, act),
+                }
             }
             if !st.told.is_empty() {
                 group(ui, &mut a, due("Ultime cose che ti ho detto", "The last things I told you"));
@@ -487,7 +523,7 @@ pub fn draw(ui: &mut Ui, t: Assist) {
                 let mut r = r.inset(10.0, 8.0);
                 if let Some((label, _)) = &t.stop {
                     let b = r.cut_bottom(28.0);
-                    ui.text(label, b, 12.0, 600, c.accent);
+                    ui.text(label, b, 12.0, 400, c.accent);
                     ui.spot(b.inset(-4.0, 0.0), label, 8.0, Act::Quiet(i));
                 }
                 ui.para(&t.why, r, 12.0, c.text);
@@ -499,14 +535,14 @@ pub fn draw(ui: &mut Ui, t: Assist) {
             let ends = if t.paused.is_some() { String::new() } else { format!("{} {end}", due("Finisce alle", "Ends at")) };
             let s = page(ui, &mut a, word(t), &ends);
             sign(ui, s, if t.focus { g::FOCUS } else { g::TIMER }, false);
-            ui.text(&left(t), a.cut_top(42.0), 32.0, 600, c.text);
+            ui.text(&left(t), a.cut_top(42.0), 32.0, 400, c.text);
             bar(ui, a.cut_top(8.0), t.left().as_secs_f32() / t.total.max(1) as f32, false, &c);
             a.cut_top(16.0);
             let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
             for ((glyph, label, kind, act), r) in
                 [(Some(gl), l, Kind::Primary, Act::TimerPause), (None, "+5 min", Kind::Normal, Act::TimerMore(300)), (None, due("Ferma", "Stop"), Kind::Normal, Act::TimerStop)].into_iter().zip(a.cut_top(BUTTON).columns(3, 8.0))
             {
-                ui.button(r, glyph, label, kind, act);
+                ui.slim(r, glyph, label, kind, act);
             }
         }
         Assist::Volume => {
@@ -554,7 +590,7 @@ pub fn draw(ui: &mut Ui, t: Assist) {
                 }
             }
             a.cut_top(12.0);
-            ui.button(a.cut_top(BUTTON), None, due("Apri calendario", "Open calendar"), Kind::Primary, Act::Open(What::Home));
+            ui.slim(a.cut_top(BUTTON), None, due("Apri calendario", "Open calendar"), Kind::Primary, Act::Open(What::Home));
         }
         Assist::Note => {
             let Some(n) = &st.reading else { return };
@@ -569,14 +605,14 @@ pub fn draw(ui: &mut Ui, t: Assist) {
             }
             let two = a.cut_top(BUTTON).columns(2, 8.0);
             if n.aumid.is_empty() {
-                ui.button(two[0].inset(0.0, 0.0), None, tr("Close"), Kind::Normal, Act::NoteDismiss(n.id));
+                ui.slim(two[0].inset(0.0, 0.0), None, tr("Close"), Kind::Normal, Act::NoteDismiss(n.id));
                 return;
             }
-            ui.button(two[0], None, tr("Open"), Kind::Primary, Act::NoteOpen(n.id));
-            ui.button(two[1], None, due("Ignora", "Ignore"), Kind::Normal, Act::NoteDismiss(n.id));
+            ui.slim(two[0], None, tr("Open"), Kind::Primary, Act::NoteOpen(n.id));
+            ui.slim(two[1], None, due("Ignora", "Ignore"), Kind::Normal, Act::NoteDismiss(n.id));
             a.cut_top(8.0);
             let hush = format!("{} {}", due("Zittisci", "Mute"), n.app);
-            ui.button(a.cut_top(28.0), None, &hush, Kind::Quiet, Act::Hush(n.aumid.clone()));
+            ui.slim(a.cut_top(28.0), None, &hush, Kind::Quiet, Act::Hush(n.aumid.clone()));
         }
         Assist::Disk => {
             let Some((free, total)) = st.disk else { return };
@@ -586,7 +622,7 @@ pub fn draw(ui: &mut Ui, t: Assist) {
             sign(ui, s, g::DISK, full);
             bar(ui, a.cut_top(8.0), 1.0 - free as f32 / total.max(1) as f32, full, &c);
             a.cut_top(16.0);
-            ui.button(a.cut_top(BUTTON), None, tr("Free up space"), Kind::Primary, Act::Url("ms-settings:storagesense".into()));
+            ui.slim(a.cut_top(BUTTON), None, tr("Free up space"), Kind::Primary, Act::Url("ms-settings:storagesense".into()));
         }
         Assist::Screen => super::widgets::screen(ui, a, true),
     }

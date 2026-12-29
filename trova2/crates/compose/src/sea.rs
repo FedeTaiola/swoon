@@ -40,6 +40,8 @@ struct Scene {
     eyes: [f32; 2],
     /// The blue wave and the white one: a start, then curves. They reach `OVER` further than what is seen.
     waves: [&'static [Point]; 2],
+    /// Where the picture ends below, from left to right; without it, at its lower edge.
+    shore: Option<&'static [Point]>,
 }
 const ROUND: Scene = Scene {
     sun: (146.0, 84.0, 34.0),
@@ -49,6 +51,7 @@ const ROUND: Scene = Scene {
         &[(-60.0, 200.0), (-30.0, 186.0), (-12.0, 186.0), (5.5, 156.0), (40.0, 88.0), (100.0, 110.0), (124.0, 142.0), (148.0, 174.0), (196.0, 168.0), (240.0, 120.0), (262.0, 98.0), (280.0, 100.0), (300.0, 90.0)],
         &[(-60.0, 210.0), (-30.0, 200.0), (-10.0, 192.0), (14.4, 177.0), (52.0, 152.0), (96.0, 168.0), (128.0, 188.0), (164.0, 210.0), (197.0, 205.0), (223.9, 180.0), (250.0, 160.0), (270.0, 160.0), (300.0, 150.0)],
     ],
+    shore: None,
 };
 /// Good for up to three times as wide as high.
 const WIDE: Scene = Scene {
@@ -59,9 +62,22 @@ const WIDE: Scene = Scene {
         &[(-64.0, 167.0), (43.0, 73.0), (150.0, 86.0), (257.0, 141.0), (364.0, 197.0), (471.0, 197.0), (800.0, 80.0)],
         &[(-64.0, 214.0), (64.0, 154.0), (171.0, 171.0), (279.0, 202.0), (386.0, 232.0), (514.0, 214.0), (800.0, 158.0)],
     ],
+    // The white wave again, 24 further down: what is below it is the next wave.
+    shore: Some(&[(-64.0, 238.0), (64.0, 178.0), (171.0, 195.0), (279.0, 226.0), (386.0, 256.0), (514.0, 238.0), (800.0, 182.0)]),
 };
 fn scene(w: f32, h: f32) -> &'static Scene {
     if w > h { &WIDE } else { &ROUND }
+}
+/// `M` and curves through these points.
+fn line(d: &[Point], k: f32) -> String {
+    let q = |(x, y): Point| format!("{:.2},{:.2}", x * k, y * k);
+    let curves: String = d[1..].chunks(3).map(|c| format!(" C{} {} {}", q(c[0]), q(c[1]), q(c[2]))).collect();
+    format!("M{}{curves}", q(d[0]))
+}
+/// All that is above the shore.
+fn land(d: &[Point], k: f32) -> String {
+    let (from, to) = (d[0].0 * k, d[d.len() - 1].0 * k);
+    format!("{} L{to:.2},{:.2} L{from:.2},{:.2} Z", line(d, k), -OVER * k, -OVER * k)
 }
 /// Of the upper corners of the wide one: that of the glass of a panel.
 const CORNER: f32 = 28.0;
@@ -89,16 +105,16 @@ fn minutes(p: &Painter, s: &Scene, k: f32, at: Point, n: u8) {
 /// One wave with what is below it, wider than what is seen.
 fn wave(p: &Painter, s: &Scene, k: f32, at: Point, white: bool) {
     let d = s.waves[white as usize];
-    let q = |(x, y): Point| format!("{:.2},{:.2}", x * k, y * k);
-    let curves: String = d[1..].chunks(3).map(|c| format!(" C{} {} {}", q(c[0]), q(c[1]), q(c[2]))).collect();
-    p.vector(&format!("M{}{curves} L{} L{} Z", q(d[0]), q((d[d.len() - 1].0, 330.0)), q((d[0].0, 330.0))), at, None, if white { Color::WHITE } else { AZZURRO });
+    let (from, to, deep) = (d[0].0 * k, d[d.len() - 1].0 * k, 330.0 * k);
+    p.vector(&format!("{} L{to:.2},{deep:.2} L{from:.2},{deep:.2} Z", line(d, k)), at, None, if white { Color::WHITE } else { AZZURRO });
 }
 
 /// The mark at rest in that mood.
 pub fn still(p: &Painter, r: Rect, mood: Mood) {
     if r.w > r.h {
         // Its lower corners are cut off, or they would be round too.
-        p.inside(r, 0.0, || picture(p, r, rect(r.x, r.y, r.w, r.h + CORNER), CORNER, mood));
+        let shape = land(WIDE.shore.unwrap(), r.h / 240.0);
+        p.inside_path(r, &shape, || picture(p, r, rect(r.x, r.y, r.w, r.h + CORNER), CORNER, mood));
     } else {
         picture(p, r, r, r.w / 2.0, mood);
     }
@@ -157,6 +173,11 @@ impl Sea {
             round.SetCenter(half)?;
             round.SetRadius(half)?;
             root.SetClip(&c.CreateGeometricClipWithGeometry(&round)?)?;
+        }
+        if let Some(d) = s.shore {
+            // Otherwise a free shape is cut in steps.
+            root.SetBorderMode(CompositionBorderMode::Soft)?;
+            root.SetClip(&c.CreateGeometricClipWithGeometry(&c.CreatePathGeometryWithPath(&gfx.shape(&land(d, k * scale))?)?)?)?;
         }
         let layer = |w: f32, h: f32, draw: &dyn Fn(&mut Painter)| -> Result<Layer> {
             let l = gfx.layer()?;

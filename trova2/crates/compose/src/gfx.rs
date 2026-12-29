@@ -1,5 +1,6 @@
 //! Devices shared by the whole process, and surfaces to paint on.
-use crate::painter::{Painter, Shared};
+use crate::effect::Shape;
+use crate::painter::{drawing, Painter, Shared};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use windows::core::*;
@@ -101,6 +102,12 @@ impl Gfx {
             size: Cell::new((0, 0)),
             painted: Cell::new(0),
         })
+    }
+    /// A drawing as `Painter::vector` takes it, for the compositor: in pixels, filled.
+    pub fn shape(&self, data: &str) -> Result<CompositionPath> {
+        let g = drawing(&self.factory, data, (0.0, 0.0), true).ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let source: windows::Graphics::IGeometrySource2D = Shape(g.cast()?).into();
+        CompositionPath::Create(&source)
     }
     /// Paint into memory instead of on screen. Pixels are premultiplied BGRA.
     pub fn offscreen(&self, w: u32, h: u32, scale: f32, draw: impl FnOnce(&mut Painter)) -> Result<Vec<u8>> {

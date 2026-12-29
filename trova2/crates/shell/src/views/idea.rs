@@ -22,6 +22,8 @@ pub struct Idea {
     pub id: String,
     pub title: String,
     pub sub: String,
+    /// The title is a number, and that is the news.
+    pub number: bool,
     pub yes: (&'static str, Act),
     pub mood: Mood,
 }
@@ -41,7 +43,7 @@ fn soon(st: &State) -> Option<Idea> {
     if !place.is_empty() && !place.contains("://") {
         sub += &format!(" · {place}");
     }
-    Some(Idea { id: format!("soon{start}{title}"), title, sub, yes: calendar(), mood: if left > 0 { Mood::Soon(left) } else { Mood::Calm } })
+    Some(Idea { id: format!("soon{start}{title}"), title, sub, number: false, yes: calendar(), mood: if left > 0 { Mood::Soon(left) } else { Mood::Calm } })
 }
 /// In the morning, before anything was opened: what was open last.
 fn resume(st: &State) -> Option<Idea> {
@@ -58,7 +60,7 @@ fn resume(st: &State) -> Option<Idea> {
         _ => return None,
     };
     let sub = due("{} eri su ", "{} you were on ").replace("{}", &when) + name;
-    Some(Idea { id: "resume".into(), title: greet(st, st.name(), false), sub, yes: (due("Riprendi", "Resume"), Act::Url(path.clone())), mood: Mood::Calm })
+    Some(Idea { id: "resume".into(), title: greet(st, st.name(), false), sub, number: false, yes: (due("Riprendi", "Resume"), Act::Url(path.clone())), mood: Mood::Calm })
 }
 fn pause(st: &State) -> Option<Idea> {
     if st.streak < LONG || st.timer.is_some() {
@@ -66,8 +68,9 @@ fn pause(st: &State) -> Option<Idea> {
     }
     Some(Idea {
         id: "pause".into(),
-        title: due("Una pausa?", "A break?").into(),
-        sub: in_a_row(st),
+        title: span(st.streak),
+        sub: due("di fila al PC. Una pausa?", "in a row at the PC. A break?").into(),
+        number: true,
         yes: (due("Pausa 10 min", "10 min break"), Act::Timer(600)),
         mood: Mood::Calm,
     })
@@ -83,14 +86,15 @@ fn tomorrow(st: &State) -> Option<Idea> {
     if minutes(start) > 10 * 60 {
         return None;
     }
-    let begins = if late { due("Oggi si inizia alle {}", "Today begins at {}") } else { due("Domani si inizia alle {}", "Tomorrow begins at {}") };
-    Some(Idea { id: "tomorrow".into(), title: begins.replace("{}", &st.clock(minutes(start))), sub: title, yes: calendar(), mood: Mood::Calm })
+    let begins = if late { due("Oggi si inizia: {}", "Today begins: {}") } else { due("Domani si inizia: {}", "Tomorrow begins: {}") };
+    Some(Idea { id: "tomorrow".into(), title: st.clock(minutes(start)), sub: begins.replace("{}", &title), number: true, yes: calendar(), mood: Mood::Calm })
 }
 fn disk(st: &State) -> Option<Idea> {
     Some(Idea {
         id: DISK.into(),
-        title: due("Disco quasi pieno", "Disk nearly full").into(),
-        sub: tr("{} free").replace("{}", &crate::ui::bytes(st.disk.filter(|_| st.disk_news())?.0)),
+        title: crate::ui::bytes(st.disk.filter(|_| st.disk_news())?.0),
+        sub: due("liberi: disco quasi pieno", "free: the disk is nearly full").into(),
+        number: true,
         yes: (due("Libera spazio", "Free up space"), Act::Url("ms-settings:storagesense".into())),
         mood: Mood::Calm,
     })
@@ -106,24 +110,34 @@ fn usual(st: &State, before: Date) -> Option<i64> {
     let days: Vec<i64> = (1..=14).map(|n| st.screen.total(before.add(-n))).filter(|t| *t >= A_DAY).collect();
     (days.len() >= 4).then(|| days.iter().sum::<i64>() / days.len() as i64)
 }
+pub struct Noticed {
+    pub words: String,
+    pub value: String,
+    /// That day and the usual one, where it is about the two.
+    pub bars: Option<[(&'static str, i64); 2]>,
+}
 /// Something about the user, compared with nobody but themselves: the words, and a value beside them.
-pub fn noticed(st: &State, idea: Option<&Idea>) -> Option<(String, String)> {
+pub fn noticed(st: &State, idea: Option<&Idea>) -> Option<Noticed> {
     let day = st.today();
-    let more = usual(st, day).map_or(0, |u| st.screen.total(day) - u);
+    let against = |name, day| usual(st, day).map(|u| [(name, st.screen.total(day)), (due("Di solito", "Usually"), u)]);
+    let diff = |b: &Option<[(&str, i64); 2]>| b.map_or(0, |[a, u]| a.1 - u.1);
+    let bars = against(due("Oggi", "Today"), day);
+    let more = diff(&bars);
     if more >= HOUR {
-        return Some((due("Oggi al PC più del solito", "More at the PC than usual").into(), format!("+{}", span(more))));
+        return Some(Noticed { words: due("Oggi al PC più del solito", "More at the PC than usual").into(), value: format!("+{}", span(more)), bars });
     }
     if st.streak >= LONG && idea.is_none_or(|i| i.id != "pause") {
-        return Some((in_a_row(st), String::new()));
+        return Some(Noticed { words: in_a_row(st), value: String::new(), bars: None });
     }
     let past = day.add(-1);
-    let (then, diff) = (st.screen.total(past), usual(st, past).map_or(0, |u| st.screen.total(past) - u));
+    let bars = against(due("Ieri", "Yesterday"), past);
+    let (then, diff) = (st.screen.total(past), diff(&bars));
     if minutes(st.now) < 12 * 60 && then >= A_DAY && diff.abs() >= HOUR {
         let words = if diff > 0 { due("Ieri al PC più del solito", "Yesterday more than usual") } else { due("Ieri al PC meno del solito", "Yesterday less than usual") };
-        return Some((words.into(), format!("{}{}", if diff > 0 { "+" } else { "−" }, span(diff.abs()))));
+        return Some(Noticed { words: words.into(), value: format!("{}{}", if diff > 0 { "+" } else { "−" }, span(diff.abs())), bars });
     }
     let (app, secs) = st.screen.top(day, 1).pop().filter(|t| t.1 >= HOUR / 2)?;
-    Some((due("Oggi soprattutto {}", "Mostly {} today").replace("{}", &st.app_name(&app)), span(secs)))
+    Some(Noticed { words: due("Oggi soprattutto {}", "Mostly {} today").replace("{}", &st.app_name(&app)), value: span(secs), bars: None })
 }
 
 #[cfg(test)]
@@ -184,14 +198,15 @@ mod tests {
         let day = st.today().add(1);
         let own = |min| vec![OwnEvent { title: "Lesson".into(), start: day.at(min) }];
         st.own = own(8 * 60 + 30);
-        assert_eq!(idea(&st).unwrap().title, "Tomorrow begins at 8:30");
+        let first = idea(&st).unwrap();
+        assert_eq!((first.title.as_str(), first.sub.as_str(), first.number), ("8:30", "Tomorrow begins: Lesson", true));
         st.own = own(11 * 60);
         assert_eq!(says(&st), "");
         st.own = own(0);
         assert_eq!(says(&st), "", "it has no time");
         st.own = own(8 * 60 + 30);
         st.now = day.at(60);
-        assert_eq!(idea(&st).unwrap().title, "Today begins at 8:30");
+        assert_eq!(idea(&st).unwrap().sub, "Today begins: Lesson");
         st.now = day.at(-6 * 60);
         assert_eq!(says(&st), "");
     }
@@ -199,7 +214,7 @@ mod tests {
     fn compares_with_the_usual_only_when_there_is_one() {
         let mut st = at(10, 0);
         let day = st.today();
-        let told = |st: &State| noticed(st, None).map_or(String::new(), |n| format!("{} {}", n.0, n.1).trim_end().to_string());
+        let told = |st: &State| noticed(st, None).map_or(String::new(), |n| format!("{} {}", n.words, n.value).trim_end().to_string());
         assert_eq!(told(&st), "");
         st.screen.add(day.add(-1), "a", HOUR);
         assert_eq!(told(&st), "", "one day is no habit");
@@ -207,10 +222,11 @@ mod tests {
             st.screen.add(day.add(-n), "a", 3 * HOUR);
         }
         assert_eq!(told(&st), "Yesterday less than usual −2h 0m");
+        assert_eq!(noticed(&st, None).unwrap().bars, Some([("Yesterday", HOUR), ("Usually", 3 * HOUR)]));
         st.streak = LONG;
         assert_eq!(told(&st), "At the PC for 2h 0m in a row");
         let break_ = idea(&st);
-        assert_ne!(noticed(&st, break_.as_ref()).unwrap().0, "At the PC for 2h 0m in a row", "not twice");
+        assert_ne!(noticed(&st, break_.as_ref()).unwrap().words, "At the PC for 2h 0m in a row", "not twice");
         st.screen.add(day, "a", 5 * HOUR);
         assert!(told(&st).starts_with("More at the PC than usual +"));
     }

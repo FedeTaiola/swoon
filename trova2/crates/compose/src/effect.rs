@@ -2,10 +2,24 @@
 //! told which Direct2D effect it is and what its properties are.
 use windows::core::*;
 use windows::Foundation::{IPropertyValue, PropertyValue};
+use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
 use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl};
-use windows::Win32::Foundation::E_INVALIDARG;
+use windows::Win32::Foundation::{E_INVALIDARG, E_NOTIMPL};
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::System::WinRT::Graphics::Direct2D::*;
+
+/// A shape made with Direct2D, for the compositor to cut with.
+#[implement(IGeometrySource2D, IGeometrySource2DInterop)]
+pub struct Shape(pub ID2D1Geometry);
+impl IGeometrySource2D_Impl for Shape_Impl {}
+impl IGeometrySource2DInterop_Impl for Shape_Impl {
+    fn GetGeometry(&self) -> Result<ID2D1Geometry> {
+        Ok(self.0.clone())
+    }
+    fn TryGetGeometryUsingFactory(&self, _: Ref<ID2D1Factory>) -> Result<ID2D1Geometry> {
+        Err(E_NOTIMPL.into())
+    }
+}
 
 pub enum Value {
     F32(f32),
