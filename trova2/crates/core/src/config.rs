@@ -176,6 +176,8 @@ pub struct General {
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
+    /// Timed words of songs, from lrclib.net: title and artist are sent there, so only after a yes.
+    pub lyrics: bool,
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
@@ -290,6 +292,8 @@ pub struct Alerts {
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
+    /// Tell in the pill when a download is complete.
+    pub downloads: bool,
     /// Tell of what is about to begin.
     pub events: bool,
     /// The day somebody was told that the disk is full and has seen it: that is enough for a week.
@@ -350,7 +354,7 @@ impl Default for General {
             win_key: true,
             alt_tab: false,
             media_keys: true,
-            clips_key: true,
+            clips_key: true, lyrics: false,
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
@@ -414,7 +418,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, events: true, disk_seen: None, not_now: BTreeMap::new(), apps: BTreeMap::new(), others: Voice::Speak }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, downloads: true, events: true, disk_seen: None, not_now: BTreeMap::new(), apps: BTreeMap::new(), others: Voice::Speak }
     }
 }
 impl Default for Games {

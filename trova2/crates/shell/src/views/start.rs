@@ -85,6 +85,11 @@ pub fn draw(ui: &mut Ui) {
     if searching(st) {
         results(ui, a);
     } else if st.all_apps {
+        let strip = letter_column(a);
+        a.cut_right(22.0);
+        let all = letters(st);
+        ui.out.sprites.extend(super::az::sprites(st, strip, &all));
+        ui.spot(strip, due("Salta alla lettera", "Jump to a letter"), 0.0, Act::Slide(Slide::Letters)).glow = None;
         let h = apps(st).iter().map(|(_, v)| 32.0 + v.len().div_ceil(COLS) as f32 * TILE + 8.0).sum();
         ui.out.body = Some((a, h));
     } else {
@@ -95,6 +100,31 @@ pub fn draw(ui: &mut Ui) {
         a.cut_left(10.0);
         claude(ui, a);
     }
+}
+/// How high the column of letters is.
+pub const LETTERS_H: f32 = MIDDLE.1;
+/// Where the letters stand, beside the list.
+fn letter_column(a: Rect) -> Rect {
+    rect(a.right() - 22.0, a.y, 34.0, a.h)
+}
+/// The same, on a page of this size; the springs need it without painting the page.
+pub fn letters_at(w: f32, h: f32) -> Rect {
+    let mut a = rect(0.0, 0.0, w, h).inset(MARGIN, MARGIN);
+    a.cut_left(SIDE + 14.0);
+    a.cut_bottom(BAR + 12.0);
+    letter_column(a)
+}
+/// The letters of the apps below «All apps», and how far down the list each begins.
+pub fn letters(st: &State) -> Vec<(char, usize)> {
+    let all = apps(st);
+    let Some((_, ids)) = all.last() else { return vec![] };
+    let names: Vec<String> = ids.iter().map(|id| st.app_name(id)).collect();
+    super::az::letters(names.iter().map(String::as_str))
+}
+pub fn letter_y(st: &State, first: usize) -> f32 {
+    let all = apps(st);
+    let above: f32 = all.iter().take(all.len().saturating_sub(1)).map(|(_, v)| 32.0 + v.len().div_ceil(COLS) as f32 * TILE + 8.0).sum();
+    above + 32.0 + (first / COLS) as f32 * TILE
 }
 fn app_icon(st: &State, id: &str) -> IconRef {
     IconRef::App(st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str()).into())
@@ -269,23 +299,36 @@ fn apps(st: &State) -> Vec<(&'static str, Vec<String>)> {
     v.retain(|x| !x.1.is_empty());
     v
 }
-fn tile(ui: &mut Ui, r: Rect, id: &str) {
+/// `jump`: a letter is being jumped to, whether this app has it, and how far the change has got.
+fn tile(ui: &mut Ui, r: Rect, id: &str, jump: Option<(bool, f32)>) {
     let name = ui.st.app_name(id);
     let q = r.inset(4.0, 3.0);
     ui.spot(q, &name, 14.0, Act::Launch(id.into())).alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
-    ui.picture(&app_icon(ui.st, id), rect(q.cx() - 17.0, q.y + 10.0, 34.0, 34.0));
-    ui.center(&name, rect(q.x + 5.0, q.bottom() - 26.0, q.w - 10.0, 18.0), 11.0, 400, ui.c.text);
+    let (clear, grown) = match jump {
+        Some((true, v)) => (1.0, 5.0 * v),
+        Some((false, v)) => (1.0 - 0.74 * v.min(1.0), 0.0),
+        None => (1.0, 0.0),
+    };
+    let side = 34.0 + grown;
+    ui.picture_at(&app_icon(ui.st, id), rect(q.cx() - side / 2.0, q.y + 27.0 - side / 2.0, side, side), clear);
+    ui.center(&name, rect(q.x + 5.0, q.bottom() - 26.0, q.w - 10.0, 18.0), 11.0, 400, ui.c.text.alpha(ui.c.text.a * clear));
 }
 pub fn body(ui: &mut Ui) {
     if searching(ui.st) {
         return list(ui);
     }
     let mut a = ui.p.area();
-    for (name, ids) in apps(ui.st) {
+    let (letter, v) = (ui.st.az.letter, ui.st.unfold.value("az"));
+    let all = apps(ui.st);
+    let last = all.len().saturating_sub(1);
+    for (n, (name, ids)) in all.into_iter().enumerate() {
         ui.text(name, a.cut_top(32.0).inset(10.0, 0.0), 18.0, 400, ui.c.text);
-        for row in ids.chunks(COLS) {
-            for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-                tile(ui, r, id);
+        let first = ids.iter().position(|id| Some(super::az::letter(&ui.st.app_name(id))) == letter).unwrap_or(0);
+        for (y, row) in ids.chunks(COLS).enumerate() {
+            for (x, (id, r)) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)).enumerate() {
+                // Only the list of everything gives way: the others are not by letter.
+                let jump = letter.filter(|_| n == last && v > 0.0).map(|l| (super::az::letter(&ui.st.app_name(id)) == l, super::az::cascade(v, (y * COLS + x).abs_diff(first))));
+                tile(ui, r, id, jump);
             }
         }
         a.cut_top(8.0);

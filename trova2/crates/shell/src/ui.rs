@@ -81,6 +81,7 @@ pub mod g {
     pub const STASH: char = '\u{F0E3}';
     pub const BOLT: char = '\u{E945}';
     pub const SCREEN: char = '\u{E7F4}';
+    pub const CLOUD: char = '\u{E753}';
     pub const PLACE: char = '\u{E707}';
     pub const CAST: char = '\u{EC15}';
     pub const PICKER: char = '\u{EF3C}';
@@ -118,6 +119,8 @@ pub struct Spot {
     pub halo: bool,
     /// A slider's value.
     pub value: f32,
+    /// A slider that is as large as its picture: it is dragged up and down, from anywhere on it.
+    pub tall: bool,
     /// Shown in a bubble while hovering.
     pub tip: Option<String>,
     /// Can be dragged along the bar.
@@ -152,6 +155,8 @@ pub enum Drawn {
     Icon(Rc<Bitmap>, f32),
     /// Name to take a letter from while there is no icon.
     Letter(String),
+    /// A letter of the jump in «All apps»: whether it is the chosen one, how large and how clear it is now.
+    Az(char, bool, f32, f32),
     Dot(Color),
     /// How many notifications wait.
     Count(u32),
@@ -169,6 +174,8 @@ impl PartialEq for Drawn {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
+            // Size and clearness are moved by the compositor, the picture stays.
+            (Drawn::Az(a, x, ..), Drawn::Az(b, y, ..)) => a == b && x == y,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Count(a), Drawn::Count(b)) => a == b,
             (Drawn::Sign(a, x), Drawn::Sign(b, y)) => a == b && x == y,
@@ -193,13 +200,15 @@ pub struct Hinge {
     pub to: Rect,
     /// How much lower its first line stands when it is closed.
     pub shift: f32,
-    /// It paints its own ground, a picture.
+    /// It looks different when it is small, and melts into that on the way back.
     pub over: bool,
 }
 
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
 pub struct Out {
+    /// What moves by itself on a page that stands still.
+    pub live: Option<Rect>,
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
@@ -285,6 +294,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             glow: Some(glow),
             halo: false,
             value: 0.0,
+            tall: false,
             tip: None,
             drag: None,
             take: None,
@@ -434,6 +444,10 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     /// Draw an app or file picture, or its first letter until it arrives.
     pub fn picture(&self, i: &IconRef, r: Rect) {
+        self.picture_at(i, r, 1.0)
+    }
+    /// An icon that may give way to others.
+    pub fn picture_at(&self, i: &IconRef, r: Rect, opacity: f32) {
         // Out of sight there is no need to load anything either.
         if !self.p.sees(r) {
             return;
@@ -441,8 +455,8 @@ impl<'a, 'p> Ui<'a, 'p> {
         match i {
             IconRef::Glyph(gl) => self.p.icon(*gl, r, r.h * 0.56, self.c.text),
             IconRef::App(k) | IconRef::File(k) => match self.st.icon(k) {
-                Some(b) => self.p.image_fit(&b, r, 1.0),
-                None => letter(self.p, &self.c, &self.st.app_name(k), r),
+                Some(b) => self.p.image_fit(&b, r, opacity),
+                None => letter(self.p, &self.c, &self.st.app_name(k), r, opacity),
             },
         }
     }
@@ -468,10 +482,10 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
 }
 
-pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
-    p.fill(r, r.h * 0.26, c.track);
+pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect, opacity: f32) {
+    p.fill(r, r.h * 0.26, c.track.alpha(c.track.a * opacity));
     let l: String = name.chars().next().unwrap_or('?').to_uppercase().collect();
-    p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
+    p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim.alpha(c.dim.a * opacity), Align::Center));
 }
 
 /// A number on its ground; more than nine need a wider one.
@@ -487,7 +501,13 @@ pub fn count(p: &Painter, c: &Palette, n: u32, r: Rect) {
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
-        Drawn::Letter(n) => letter(p, c, n, r),
+        Drawn::Letter(n) => letter(p, c, n, r, 1.0),
+        // Larger around the middle of its right edge, as on screen.
+        Drawn::Az(l, mine, k, alpha) => {
+            let q = rect(r.right() - r.w * k, r.cy() - r.h * k / 2.0, r.w * k, r.h * k);
+            let col = if *mine { c.accent } else { c.text };
+            p.text(&l.to_string(), q, TextStyle { size: 11.0 * k, weight: 400, align: Align::Right, color: col.alpha(*alpha), wrap: false });
+        }
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         Drawn::Count(n) => count(p, c, *n, r),
         Drawn::Sign(g, col) => p.icon(*g, r, 14.0, *col),

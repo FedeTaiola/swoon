@@ -511,7 +511,11 @@ impl Drop for Source {
     }
 }
 
-fn known_dir(id: &GUID) -> Option<PathBuf> {
+/// The user's Pictures, wherever they are kept.
+pub fn pictures() -> Option<PathBuf> {
+    known_dir(&windows::Win32::UI::Shell::FOLDERID_Pictures)
+}
+pub fn known_dir(id: &GUID) -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
 }
 fn steam_dirs() -> Vec<PathBuf> {

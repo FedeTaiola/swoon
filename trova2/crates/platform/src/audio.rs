@@ -335,6 +335,23 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
 }
 pub const BANDS: usize = 5;
 static LISTENING: AtomicU32 = AtomicU32::new(0);
+/// The same for the microphone.
+static HEARING: AtomicU32 = AtomicU32::new(0);
+
+/// How loud the microphone is, as five bars; `None` when there is none, or Windows does not let us. Only while somebody looks.
+pub fn hear(post: Post<Option<[f32; BANDS]>>) {
+    let me = HEARING.fetch_add(1, Relaxed) + 1;
+    crate::util::thread("microphone", move || {
+        let up = post.clone();
+        let up: Post<[f32; BANDS]> = std::sync::Arc::new(move |v| up(Some(v)));
+        if capture(&HEARING, me, None, &up, &mut true).is_err() && HEARING.load(Relaxed) == me {
+            post(None);
+        }
+    });
+}
+pub fn stop_hearing() {
+    HEARING.fetch_add(1, Relaxed);
+}
 
 /// Listen to what `app` plays and report how much each band moves, about 30 times a second. `app` is the name the
 /// player has in the media controls.
@@ -345,7 +362,7 @@ pub fn listen(app: String, post: Post<[f32; BANDS]>) {
         let mut flat = true;
         while LISTENING.load(Relaxed) == me {
             // The output may change or vanish; start over with whatever is there.
-            let _ = capture(me, &app, &post, &mut flat);
+            let _ = capture(&LISTENING, me, Some(&app), &post, &mut flat);
             if LISTENING.load(Relaxed) != me {
                 break;
             }
@@ -394,15 +411,20 @@ fn rank(app: &str, playing: &[Session], peak: f32, usual: bool) -> (bool, bool, 
 }
 
 const N: usize = 1024;
-fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Result<()> {
+/// Without an app it is the microphone. `turn`: it goes on as long as that is still `me`.
+fn capture(turn: &AtomicU32, me: u32, app: Option<&str>, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Result<()> {
     unsafe {
         let e = enumerator()?;
-        let d = output_of(&e, app)?;
+        let d = match app {
+            Some(app) => output_of(&e, app)?,
+            None => e.GetDefaultAudioEndpoint(eCapture, eConsole)?,
+        };
+        let how = if app.is_some() { AUDCLNT_STREAMFLAGS_LOOPBACK } else { 0 };
         let here = take(d.GetId()?);
         let c: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
         let f = c.GetMixFormat()?;
         let (channels, rate, bits) = ((*f).nChannels as usize, (*f).nSamplesPerSec as f32, (*f).wBitsPerSample);
-        let r = c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 2_000_000, 0, f, None);
+        let r = c.Initialize(AUDCLNT_SHAREMODE_SHARED, how, 2_000_000, 0, f, None);
         CoTaskMemFree(Some(f as _));
         r?;
         // The shared mix is always 32-bit float.
@@ -414,9 +436,9 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
         let mut ring = vec![0f32; N];
         let mut at = 0;
         let mut dance = Dance::default();
-        while LISTENING.load(Relaxed) == me {
+        while turn.load(Relaxed) == me {
             std::thread::sleep(Duration::from_millis(33));
-            if LISTENING.load(Relaxed) != me {
+            if turn.load(Relaxed) != me {
                 break;
             }
             let mut any = false;
@@ -433,14 +455,16 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
                 cap.ReleaseBuffer(n)?;
             }
             if let Some(levels) = dance.step(if any { bands(&ring, at, rate) } else { [SILENCE; BANDS] }) {
-                if LISTENING.load(Relaxed) == me {
+                if turn.load(Relaxed) == me {
                     *flat = levels == [0.0; BANDS];
                     post(levels);
                 }
             }
             // Nothing to hear for two seconds: is it playing somewhere else by now?
-            if dance.quiet > 0 && dance.quiet % 60 == 0 && take(output_of(&e, app)?.GetId()?) != here {
-                break;
+            if let Some(app) = app.filter(|_| dance.quiet > 0 && dance.quiet % 60 == 0) {
+                if take(output_of(&e, app)?.GetId()?) != here {
+                    break;
+                }
             }
         }
         c.Stop()

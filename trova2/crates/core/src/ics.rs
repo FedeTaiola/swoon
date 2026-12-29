@@ -22,12 +22,40 @@ pub struct Event {
     /// What its calendar looks like and how much it counts; the file does not say.
     pub color: u32,
     pub rank: i32,
+    /// Where it takes place, if that is a video call.
+    pub link: Option<String>,
+}
+
+/// The address of a video call in a text. Any other address is somebody's guess at what one might want to read.
+pub fn meeting(text: &str) -> Option<&str> {
+    const HOSTS: [&str; 12] = [
+        "zoom.us",
+        "meet.google.com",
+        "teams.microsoft.com",
+        "teams.live.com",
+        "webex.com",
+        "whereby.com",
+        "meet.jit.si",
+        "gotomeeting.com",
+        "discord.gg",
+        "telemost.yandex.ru",
+        "meeting.tencent.com",
+        "vc.feishu.cn",
+    ];
+    text.match_indices("https://").find_map(|(i, _)| {
+        let end = |c: char| c.is_whitespace() || c.is_control() || matches!(c, '"' | '<' | '>' | '\\' | ')');
+        let url = text[i..].split(end).next()?.trim_end_matches(['.', ',', ';']);
+        let host = url[8..].split(['/', '?', '#']).next()?;
+        // `zoom.us.example.com` and `https://zoom.us@example.com` lead elsewhere.
+        HOSTS.iter().any(|h| host == *h || host.strip_suffix(h).is_some_and(|s| s.ends_with('.') && !s.contains('@'))).then_some(url)
+    })
 }
 
 #[derive(Default, Clone)]
 struct Raw<'a> {
     title: String,
     place: String,
+    link: Option<String>,
     /// By the clocks of its zone. The other times are local seconds.
     start: Option<(i64, bool, Option<&'a Zone>)>,
     end: Option<i64>,
@@ -222,7 +250,12 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
         let Some(r) = cur.as_mut().filter(|_| nested == 0) else { continue };
         match name.as_str() {
             "SUMMARY" => r.title = unescape(val).chars().take(TITLE).collect(),
-            "LOCATION" => r.place = unescape(val).chars().take(PLACE).collect(),
+            "LOCATION" => {
+                let place = unescape(val);
+                r.link = meeting(&place).map(str::to_string).or(r.link.take());
+                r.place = place.chars().take(PLACE).collect();
+            }
+            "DESCRIPTION" | "URL" | "X-GOOGLE-CONFERENCE" | "X-MICROSOFT-SKYPETEAMSMEETINGURL" => r.link = r.link.take().or_else(|| meeting(&unescape(val)).map(str::to_string)),
             "DTSTART" => r.start = read(params, val),
             "DTEND" => r.end = local(params, val),
             "DURATION" => r.length = length(val),
@@ -263,7 +296,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
                 if out.len() == EVENTS {
                     break;
                 }
-                out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day, ..Default::default() });
+                out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day, link: r.link.clone(), ..Default::default() });
             }
         }
     }
@@ -607,5 +640,19 @@ mod tests {
     fn garbage_is_harmless() {
         assert!(events("BEGIN:VEVENT\nDTSTART:2026\nDTSTART:ąąąąąąąąąąąą\nRRULE:FREQ=WEEKLY;BYDAY=X\nRRULE:FREQ=WEEKLY;BYDAY=€\nEND:VEVENT", Date::new(2026, 1, 1), Date::new(2026, 2, 1), &|x| x)
             .is_empty());
+    }
+    #[test]
+    fn finds_the_address_of_a_video_call() {
+        assert_eq!(meeting("Join: https://us02web.zoom.us/j/123?pwd=a, or call"), Some("https://us02web.zoom.us/j/123?pwd=a"));
+        assert_eq!(meeting("https://example.com <https://meet.google.com/abc-defg-hij>"), Some("https://meet.google.com/abc-defg-hij"));
+        for no in ["https://example.com/zoom.us", "https://zoom.us.example.com/j/1", "https://notzoom.us/j/1", "https://a@zoom.us@example.com", "https://x@.zoom.us/", "http://zoom.us/j/1", "https://"]
+        {
+            assert_eq!(meeting(no), None, "{no}");
+        }
+        let day = Date::new(2026, 12, 24);
+        let of = |line: &str| events(&format!("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20261224T100000\n{line}\nEND:VEVENT"), day, day.add(1), &|u| u)[0].link.clone();
+        assert_eq!(of("DESCRIPTION:Hi\\n\\nhttps://teams.microsoft.com/l/1\\nBye").as_deref(), Some("https://teams.microsoft.com/l/1"));
+        assert_eq!(of("LOCATION:https://meet.jit.si/a").as_deref(), Some("https://meet.jit.si/a"));
+        assert_eq!(of("LOCATION:Room 2"), None);
     }
 }

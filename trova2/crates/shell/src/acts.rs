@@ -12,7 +12,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::{quickadd, Rect};
+use smooth_core::{quickadd, rect, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
@@ -35,6 +35,7 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
+        self.comp_momento(&a, at.slot);
         // A menu is gone once something was chosen from it.
         if at.slot == Slot::Menu {
             self.close_menu();
@@ -195,6 +196,30 @@ impl App {
                 self.st.tab = t;
                 self.dirty |= topic::VIEW;
             }
+            Act::Event(key) => {
+                self.set_field(None);
+                self.st.unfold.one(&key, self.motion.panel(), Instant::now());
+                self.later(Tick::Frame, 0);
+            }
+            Act::Phrase => {
+                self.st.unfold.one(crate::views::home::PHRASE, self.motion.panel(), Instant::now());
+                let open = self.st.unfold.open(crate::views::home::PHRASE);
+                self.set_field(open.then_some(Field::Agenda));
+                self.later(Tick::Frame, 0);
+            }
+            Act::SkyDay(i) => {
+                self.st.sky_day = i;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Hour(h) => {
+                self.st.hour = Some(h);
+                self.dirty |= topic::VIEW;
+            }
+            Act::WeekView(on) => {
+                (self.st.week_view, self.st.saved) = (on, None);
+                self.dirty |= topic::VIEW;
+            }
+            Act::SaveWeek => self.save_week(),
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
@@ -278,6 +303,7 @@ impl App {
                 }
             }
             Act::Quiet(_) => {}
+            Act::Comp(c) => self.comp(c, at),
             Act::NotNow(id) => {
                 let day = self.st.today();
                 self.set(|c| {
@@ -421,6 +447,42 @@ impl App {
                     let _ = self.to.net.send(net::Cmd::Connect(ssid, None));
                 }
             }
+            Act::Speed(true) => self.speed_start(),
+            Act::Speed(false) => self.speed_stop(),
+            Act::Headset(device, connect) => {
+                self.st.net.ask(device, connect);
+                let _ = self.to.net.send(net::Cmd::Headset(device, connect));
+                self.dirty |= topic::NET;
+            }
+            Act::Eject(number) => {
+                if let Some(d) = self.st.drives.iter().find(|d| d.number == number) {
+                    crate::jobs::eject(&self.link, d.clone());
+                    self.st.ejected.retain(|(n, _)| *n != number);
+                    self.st.ejected.push((number, None));
+                    self.dirty |= topic::STATS;
+                }
+            }
+            Act::Words(on) => {
+                self.st.words.tab = on;
+                self.words();
+                self.dirty |= topic::VIEW;
+            }
+            Act::Lyrics(on) => {
+                self.set(|c| c.general.lyrics = on);
+                // Asked anew, also for the song that was already looked for.
+                self.st.words.song.clear();
+                self.words();
+                self.dirty |= topic::VIEW;
+            }
+            Act::SeekTo(ms) => {
+                let at = ms as f64 / 1000.0;
+                if let Some(t) = &mut self.st.track {
+                    (t.position, t.at) = (at, std::time::Instant::now());
+                    let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(at));
+                }
+                self.words();
+                self.dirty |= topic::VIEW;
+            }
             Act::Disconnect => {
                 let _ = self.to.net.send(net::Cmd::Disconnect);
             }
@@ -516,6 +578,7 @@ impl App {
             }),
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
+                (self.st.hour, self.st.saved) = (None, None);
                 self.dirty |= topic::VIEW | topic::SCREEN;
             }
             Act::Url(u) => {
@@ -713,6 +776,24 @@ impl App {
     }
 
     /// Enter in a field, or the button next to it.
+    /// The week of the day on show as a picture in Pictures, 1080 by 1920.
+    fn save_week(&mut self) {
+        use crate::views::giornata::{poster, Week, POSTER};
+        let day = self.st.today().add(self.st.screen_day);
+        let week = Week::of(&self.st.screen, day, self.st.cfg.general.week_starts_monday);
+        let app = week.top.as_ref().map_or_else(String::new, |t| self.st.app_name(&t.0));
+        let (w, h) = (POSTER.0 as u32 * 3, POSTER.1 as u32 * 3);
+        match self.gfx.offscreen(w, h, 3.0, |p| poster(p, rect(0.0, 0.0, POSTER.0, POSTER.1), &week, &app)) {
+            Ok(bgra) => {
+                let name = format!("Swoon {} {}.png", due("settimana", "week"), week.first.key());
+                crate::jobs::save_picture(&self.link, name, smooth_platform::image::Pixels { w, h, bgra });
+            }
+            Err(_) => {
+                self.st.saved = Some(false);
+                self.dirty |= topic::VIEW;
+            }
+        }
+    }
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
         let clear = |a: &mut App| {
@@ -721,6 +802,10 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::Chiedi => {
+                clear(self);
+                self.comp_chiede(&text);
+            }
             Field::Tube => {
                 let q = text.trim().to_string();
                 if q.is_empty() {
@@ -730,23 +815,27 @@ impl App {
                     self.act(Act::Url(crate::search::youtube(&q)), self.keyboard());
                 }
             }
-            Field::Todo | Field::Agenda => {
+            // Swoon only reads the calendars: Google Calendar opens with everything filled in.
+            Field::Agenda => {
                 let today = self.st.today();
-                // On another day's page a day has to be named only to mean a different one.
-                let page = if f == Field::Agenda { self.st.day } else { today };
-                let Some(e) = quickadd::parse(&text, today, page) else { return };
+                let Some(e) = quickadd::parse(&text, today, self.st.picked.unwrap_or(today)) else { return };
+                clear(self);
+                self.act(Act::Url(quickadd::google(&e)), self.keyboard());
+            }
+            Field::Todo => {
+                let today = self.st.today();
+                let Some(e) = quickadd::parse(&text, today, today) else { return };
                 let day = e.day;
                 match (f, e.minutes) {
                     (Field::Todo, None) => {
+                        self.st.comp.conta("todo", today);
                         self.st.todos.push(Todo { text: e.title, done: false, day });
                         self.todos_changed();
                     }
                     (_, m) => {
                         self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)) });
                         self.events_changed();
-                        if f == Field::Todo {
-                            self.st.day = day;
-                        }
+                        self.st.day = day;
                     }
                 }
                 clear(self);

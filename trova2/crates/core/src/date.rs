@@ -111,6 +111,8 @@ pub fn span(secs: i64) -> String {
     let m = (secs.max(0) + 30) / 60;
     if m >= 1440 {
         format!("{}d {}h", m / 1440, m / 60 % 24)
+    } else if m >= 60 && m % 60 == 0 {
+        format!("{}h", m / 60)
     } else if m >= 60 {
         format!("{}h {}m", m / 60, m % 60)
     } else {

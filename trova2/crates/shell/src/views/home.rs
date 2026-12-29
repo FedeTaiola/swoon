@@ -6,13 +6,18 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::date::{clock, minutes, Date};
 use smooth_core::feeds::{Sky, Weather};
-use smooth_core::i18n::{capital, long_date, tr, weekday_short};
+use smooth_core::i18n::{capital, long_date, tr, weekday, weekday_short};
 use smooth_core::ics::Event;
 use smooth_core::{rect, Rect};
 use smooth_platform::notify::Note;
 
 const TOP: f32 = 56.0;
 /// How many coming events are listed, and of how many days.
+/// How high what opens under an event is, and the box for a new one.
+const MORE: f32 = 66.0;
+const NEW: f32 = 108.0;
+/// The name of that box among what opens.
+pub const PHRASE: &str = "ev:+";
 const NEXT: usize = 20;
 const DAYS: i64 = 90;
 /// Months back and ahead of this one.
@@ -90,7 +95,7 @@ pub fn draw(ui: &mut Ui) {
         return link(ui, e.inset(16.0, 14.0));
     }
     let list = e.inset(8.0, 6.0);
-    ui.out.body = Some((list, lines(ui.st).iter().map(Line::height).sum()));
+    ui.out.body = Some((list, lines(ui.st).iter().map(Line::room).sum()));
 }
 
 // Weather.
@@ -99,7 +104,7 @@ fn degrees(st: &State, t: f32) -> String {
     let t = if st.cfg.weather.units == smooth_core::config::Units::Fahrenheit { t * 1.8 + 32.0 } else { t };
     format!("{:.0}°", if t.round() == 0.0 { 0.0 } else { t })
 }
-fn phrase(s: Sky, day: bool) -> &'static str {
+pub fn phrase(s: Sky, day: bool) -> &'static str {
     match s {
         Sky::Clear if day => due("Soleggiato", "Sunny"),
         Sky::Clear => due("Sereno", "Clear"),
@@ -220,8 +225,11 @@ fn weather(ui: &mut Ui) {
     ui.text(&w.place, rect(t.x, t.y + 78.0, 150.0, 18.0), 12.0, 400, WHITE.alpha(0.9));
     a.cut_top(10.0);
     let mut line = format!("{} {}", due("Percepiti", "Feels like"), degrees(st, w.feels));
-    if let Some((lo, hi)) = range(st, w) {
-        line += &due(" · oggi da {a} a {b}", " · today {a} to {b}").replace("{a}", &lo).replace("{b}", &hi);
+    if let Some(uv) = w.uv {
+        line += &format!(" · UV {:.0}, {}", uv.round(), uv_word(uv));
+    }
+    if let Some(air) = w.air {
+        line += &format!(" · {}", due("aria {}", "air {}").replace("{}", air_word(air)));
     }
     ui.text(&line, a.cut_top(20.0).inset(10.0, 0.0), 13.0, 400, c.text);
     a.cut_top(12.0);
@@ -249,7 +257,80 @@ fn weather(ui: &mut Ui) {
     a.cut_top(AIR);
     let r = a.cut_top(126.0);
     card(ui, r);
-    curve(ui, r.inset(22.0, 8.0), &w.hours[..w.hours.len().min(13)]);
+    // Another day than today: its hours, and its name above them.
+    match (w.week.get(st.sky_day), w.days.get(st.sky_day)) {
+        (Some(hours), Some(d)) if st.sky_day > 0 => {
+            let mut q = r.inset(22.0, 6.0);
+            let rain = hours.iter().map(|h| h.3).fold(0.0, f32::max);
+            let name = format!("{}, {} {}", capital(weekday(d.0.weekday())), due("pioggia", "rain"), smooth_core::i18n::percent(rain.round()));
+            ui.text(&name, q.cut_top(16.0), 11.0, 400, c.dim);
+            curve(ui, q, hours);
+        }
+        _ => curve(ui, r.inset(22.0, 8.0), &w.hours[..w.hours.len().min(13)]),
+    }
+    a.cut_top(AIR);
+    days(ui, a, w);
+}
+fn uv_word(uv: f32) -> &'static str {
+    match uv.round() as i32 {
+        ..=2 => due("basso", "low"),
+        3..=5 => due("medio", "moderate"),
+        6..=7 => due("alto", "high"),
+        8..=10 => due("molto alto", "very high"),
+        _ => due("estremo", "extreme"),
+    }
+}
+/// The bands of the European air quality index.
+fn air_word(aqi: f32) -> &'static str {
+    match aqi {
+        x if x <= 20.0 => due("buona", "good"),
+        x if x <= 40.0 => due("discreta", "fair"),
+        x if x <= 60.0 => due("media", "moderate"),
+        x if x <= 80.0 => due("scarsa", "poor"),
+        _ => due("pessima", "very poor"),
+    }
+}
+/// The week: each day with its sky, rain, and how cold and warm, on one scale.
+fn days(ui: &mut Ui, mut a: Rect, w: &Weather) {
+    let (st, c) = (ui.st, ui.c);
+    let n = w.days.len().min(7);
+    // As high as there is room for.
+    let row = ((a.h - 12.0) / n.max(1) as f32).min(31.0);
+    if n == 0 || row < 18.0 {
+        return;
+    }
+    let r = a.cut_top(n as f32 * row + 12.0);
+    card(ui, r);
+    let (lo, hi) = w.days.iter().take(n).fold((f32::MAX, f32::MIN), |m, d| (m.0.min(d.1), m.1.max(d.2)));
+    let span = (hi - lo).max(1.0);
+    let mut list = r.inset(8.0, 6.0);
+    for (i, d) in w.days.iter().take(n).enumerate() {
+        let q = list.cut_top(row);
+        if i == st.sky_day {
+            ui.p.fill(q, 8.0, c.track);
+        }
+        let mut t = q.inset(8.0, 0.0);
+        let name = if i == 0 { tr("Today").to_string() } else { capital(weekday(d.0.weekday())) };
+        ui.text(&name, t.cut_left(86.0), 12.5, 400, c.text);
+        let glyph = match d.3 {
+            Sky::Clear => g::SUN,
+            Sky::Rain | Sky::Storm => '\u{EB42}',
+            _ => '\u{E753}',
+        };
+        ui.p.icon(glyph, t.cut_left(22.0), 13.0, c.text);
+        let rain = w.week.get(i).map_or(0.0, |v| v.iter().map(|h| h.3).fold(0.0, f32::max));
+        let rain_at = t.cut_left(40.0);
+        if rain >= 15.0 {
+            ui.right(&smooth_core::i18n::percent(rain.round()), rain_at, 11.0, 400, c.dim);
+        }
+        t.cut_left(8.0);
+        ui.right(&degrees(st, d.1), t.cut_left(30.0), 12.0, 400, c.dim);
+        ui.right(&degrees(st, d.2), t.cut_right(30.0), 12.0, 400, c.text);
+        let bar = rect(t.x + 8.0, q.cy() - 2.0, t.w - 14.0, 4.0);
+        ui.p.fill(bar, 2.0, c.track);
+        ui.p.fill(rect(bar.x + (d.1 - lo) / span * bar.w, bar.y, ((d.2 - d.1) / span * bar.w).max(4.0), 4.0), 2.0, c.accent);
+        ui.spot(q, &name, 8.0, Act::SkyDay(i));
+    }
 }
 /// The temperature of the next hours. Pointing at one tells its rain too.
 fn curve(ui: &mut Ui, r: Rect, hours: &[(u8, f32, Sky, f32)]) {
@@ -404,6 +485,9 @@ enum Line<'a> {
     Timed(&'a Event),
     Say(&'static str),
     Link,
+    /// What is under an open event, and how far it is open.
+    More(&'a Event, f32),
+    Phrase(f32),
 }
 impl Line<'_> {
     fn height(&self) -> f32 {
@@ -414,26 +498,50 @@ impl Line<'_> {
             Line::Timed(_) => 30.0,
             Line::Say(_) => 30.0,
             Line::Link => 44.0,
+            Line::More(_, v) => MORE * v,
+            Line::Phrase(v) => NEW * v,
+        }
+    }
+    /// The place kept for it: all it needs from the first step on, or the whole list would be made anew at every step.
+    fn room(&self) -> f32 {
+        match self {
+            Line::More(..) => MORE,
+            Line::Phrase(_) => NEW,
+            _ => self.height(),
         }
     }
 }
 fn lines<'a>(st: &'a State) -> Vec<Line<'a>> {
     let mut out = vec![];
-    let row = |e: &'a Event| if e.all_day { Line::Whole(e) } else { Line::Timed(e) };
+    let row = |out: &mut Vec<Line<'a>>, e: &'a Event| {
+        out.push(if e.all_day { Line::Whole(e) } else { Line::Timed(e) });
+        let v = st.unfold.value(&key(e));
+        if v > 0.0 {
+            out.push(Line::More(e, v));
+        }
+    };
+    let phrase = |out: &mut Vec<Line<'a>>| {
+        let v = st.unfold.value(PHRASE);
+        if v > 0.0 {
+            out.push(Line::Phrase(v));
+        }
+    };
     match st.picked {
         Some(d) => {
             out.push(Line::Day(d, true));
+            phrase(&mut out);
             let v = day(st, d);
             if v.is_empty() {
                 out.push(Line::Say(due("Giornata libera", "Nothing on this day")));
             }
-            out.extend(v.into_iter().map(row));
+            v.into_iter().for_each(|e| row(&mut out, e));
         }
         None => {
             let v = next(st);
             // Today's title carries the buttons, even when nothing is left of it.
             if v.first().is_none_or(|x| x.0 != st.today()) {
                 out.push(Line::Day(st.today(), true));
+                phrase(&mut out);
                 out.push(Line::Say(match (st.linked, st.events_read) {
                     (false, _) => due("Vedi qui i tuoi impegni", "See your plans here"),
                     (true, false) => due("Leggo Google Calendar", "Reading Google Calendar"),
@@ -445,12 +553,72 @@ fn lines<'a>(st: &'a State) -> Vec<Line<'a>> {
                 }
             }
             for (d, v) in v {
-                out.push(Line::Day(d, out.is_empty()));
-                out.extend(v.into_iter().map(row));
+                let first = out.is_empty();
+                out.push(Line::Day(d, first));
+                if first {
+                    phrase(&mut out);
+                }
+                v.into_iter().for_each(|e| row(&mut out, e));
             }
         }
     }
     out
+}
+pub fn key(e: &Event) -> String {
+    format!("ev:{}|{}", e.start, e.title)
+}
+/// Where to go by foot or car: a place that is one, not the address of a call.
+fn directions(e: &Event) -> Option<String> {
+    let p = e.place.trim();
+    (!p.is_empty() && !p.contains("://") && smooth_core::ics::meeting(p).is_none()).then(|| format!("https://www.google.com/maps/dir/?api=1&destination={}", smooth_core::search::encode(p)))
+}
+/// Under an open event: where, and the ways there.
+fn more(ui: &mut Ui, r: Rect, e: &Event) {
+    let c = ui.c;
+    ui.p.clip(r);
+    let mut a = rect(r.x + 14.0, r.y + 2.0, r.w - 18.0, MORE - 2.0);
+    let way = directions(e);
+    let place = match (&e.link, e.place.is_empty()) {
+        (Some(_), _) if way.is_none() => due("Videochiamata", "Video call"),
+        (_, false) => &e.place,
+        _ => due("Nessun luogo", "No place"),
+    };
+    ui.text(place, a.cut_top(20.0), 12.0, 400, c.dim);
+    a.cut_top(4.0);
+    let mut row = a.cut_top(30.0);
+    let d = Date::of(e.start);
+    let google = format!("https://calendar.google.com/calendar/r/day/{}/{}/{}", d.y, d.m, d.d);
+    let join = e.link.clone().map(|l| (due("Entra", "Join"), true, l));
+    let go = way.map(|w| (due("Indicazioni", "Directions"), false, w));
+    for (name, primary, url) in [join, go, Some((due("Apri in Google", "Open in Google"), false, google))].into_iter().flatten() {
+        let w = ui.p.measure(name, 12.0, 400) + 28.0;
+        pill(ui, row.cut_left(w), name, primary, Act::Url(url));
+        row.cut_left(AIR);
+    }
+    ui.p.unclip();
+}
+/// The box for a new event: a phrase, what was understood of it, and the way on.
+fn phrase_box(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    ui.p.clip(r);
+    let mut a = rect(r.x, r.y + 4.0, r.w, NEW - 4.0);
+    ui.field(a.cut_top(36.0), Field::Agenda, due("Dentista giovedì alle 15", "Dentist Thursday at 3pm"), None, 13.0);
+    a.cut_top(6.0);
+    let today = st.today();
+    let understood = smooth_core::quickadd::parse(st.draft(Field::Agenda), today, st.picked.unwrap_or(today)).map(|e| {
+        let mut s = format!("{} · {}", e.title, long_date(e.day));
+        if let Some(m) = e.minutes {
+            s += &format!(", {}", st.clock(m));
+        }
+        s
+    });
+    let known = understood.is_some();
+    ui.text(understood.as_deref().unwrap_or(due("Scrivi cosa e quando", "Write what and when")), a.cut_top(18.0).inset(4.0, 0.0), 12.0, 400, if known { c.text } else { c.dim });
+    a.cut_top(6.0);
+    let name = due("Apri in Google Calendar", "Open in Google Calendar");
+    let w = ui.p.measure(name, 12.0, 400) + 28.0;
+    pill(ui, a.cut_top(30.0).cut_left(w), name, true, Act::Submit(Field::Agenda));
+    ui.p.unclip();
 }
 fn day_name(st: &State, d: Date) -> String {
     match d.days() - st.today().days() {
@@ -481,9 +649,7 @@ fn events(ui: &mut Ui) {
                         (g::SETTINGS, due("Calendari", "Calendars"), Act::Tab(Tab::Link))
                     };
                     ui.icon_button(r.cut_right(32.0).center(32.0, 32.0), glyph, label, act);
-                    let k = |d: Date| format!("{:04}{:02}{:02}", d.y, d.m, d.d);
-                    let url = format!("https://calendar.google.com/calendar/render?action=TEMPLATE&dates={}/{}", k(d), k(d.add(1)));
-                    ui.icon_button(r.cut_right(32.0).center(32.0, 32.0), g::ADD, due("Nuovo evento", "New event"), Act::Url(url));
+                    ui.icon_button(r.cut_right(32.0).center(32.0, 32.0), g::ADD, due("Nuovo evento", "New event"), Act::Phrase);
                 } else {
                     r.cut_top(6.0);
                 }
@@ -498,6 +664,7 @@ fn events(ui: &mut Ui) {
                 }
             }
             Line::Whole(e) => {
+                ui.spot(r, &e.title, 9.0, Act::Event(key(e)));
                 let q = rect(r.x - 2.0, r.y + 2.0, r.w + 4.0, 28.0);
                 let bg = rgb(e.color);
                 let [red, green, blue] = [16, 8, 0].map(|s| (e.color >> s & 255) as f32);
@@ -514,6 +681,7 @@ fn events(ui: &mut Ui) {
                 ui.text(&e.title, t, 12.5, 400, ink);
             }
             Line::Timed(e) => {
+                let row = r;
                 ui.p.fill(rect(r.x, r.y + 4.0, 4.0, r.h - 8.0), 2.0, rgb(e.color));
                 r.cut_left(14.0);
                 let (from, to) = (st.clock(minutes(e.start)), st.clock(minutes(e.end)));
@@ -522,12 +690,13 @@ fn events(ui: &mut Ui) {
                 ui.text(&when, r.cut_left(w), 12.5, 400, c.dim);
                 r.cut_left(10.0);
                 ui.text(&e.title, r, 12.5, 400, c.text);
-                if ui.p.measure(&e.title, 12.5, 400) > r.w || !e.place.is_empty() {
-                    let tip = if e.place.is_empty() { e.title.clone() } else { format!("{} · {}", e.title, e.place) };
-                    ui.spot(r, &tip, 8.0, Act::None).tip = Some(tip.clone());
-                }
+                let long = ui.p.measure(&e.title, 12.5, 400) > r.w;
+                let s = ui.spot(row, &e.title, 8.0, Act::Event(key(e)));
+                s.tip = long.then(|| e.title.clone());
             }
             Line::Say(t) => ui.text(t, r, 12.5, 400, c.dim),
+            Line::More(e, _) => more(ui, r, e),
+            Line::Phrase(_) => phrase_box(ui, r),
             Line::Link => {
                 let t = due("Collega Google Calendar", "Connect Google Calendar");
                 let w = ui.p.measure(t, 12.0, 400) + 28.0;

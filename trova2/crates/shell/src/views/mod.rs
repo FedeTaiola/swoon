@@ -1,12 +1,21 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod assist;
+pub mod az;
 pub mod bar;
+pub mod carta;
 pub mod clips;
+pub mod devices;
+pub mod giornata;
 pub mod home;
 pub mod idea;
 pub mod menu;
+pub mod power;
+pub mod puntini;
 pub mod quick;
+pub mod risposte;
 pub mod saluti;
+pub mod speed;
+pub mod sapevi;
 pub mod settings;
 pub mod signs;
 pub mod start;
@@ -15,6 +24,7 @@ pub mod trova;
 pub mod update;
 pub mod welcome;
 pub mod widgets;
+pub mod words;
 
 use crate::state::*;
 use crate::ui::{Ctx, Ui};
@@ -48,6 +58,8 @@ pub mod topic {
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
     pub const SECOND: u32 = 1 << 25;
+    /// Only the sea and the sun moved, or what sets them.
+    pub const TIDE: u32 = 1 << 26;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -81,10 +93,10 @@ pub fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
-        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
-        What::Island(I::Clock) => NOTES | CLOCK | SECOND | NET | SOUND | POWER | PRIVACY,
-        What::Assist(_) => PILL | UPDATE | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | SCREEN | VIEW,
-        What::Island(I::Status) => NET | SOUND | POWER | PRIVACY,
+        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | TIDE | LISTS,
+        What::Island(I::Clock) => NOTES | CLOCK | SECOND | NET | SOUND | TIDE | POWER | PRIVACY,
+        What::Assist(_) => EDIT | PILL | UPDATE | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | SCREEN | VIEW,
+        What::Island(I::Status) => NET | SOUND | TIDE | POWER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) => APPS | ICONS | NOTES,
@@ -103,7 +115,7 @@ pub fn topics(w: &What) -> u32 {
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
-        What::Quick(_) => MEDIA | SOUND | NET | POWER | STATS | TRAY | ICONS | APPS | VIEW | EDIT,
+        What::Quick(_) => MEDIA | SOUND | TIDE | NET | POWER | STATS | TRAY | ICONS | APPS | VIEW | EDIT,
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
@@ -159,7 +171,11 @@ pub fn key(st: &State, w: &What) -> Key {
             format!("home{:?}", if st.tab == Tab::Link { Tab::Day } else { st.tab }),
             format!("{:?}{:?}", st.tab, st.picked),
         ),
-        What::Assist(t) => (format!("assist{:?}", assist::topic(st, *t)), String::new()),
+        // Another thing to say is another page: the words melt into each other.
+        What::Assist(t) => match assist::topic(st, *t) {
+            Assist::Rest => (format!("assistRest{}", idea::current(st).map_or(String::new(), |i| i.id)), String::new()),
+            t => (format!("assist{t:?}"), String::new()),
+        },
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}{}", start::searching(st), st.all_apps), String::new()),

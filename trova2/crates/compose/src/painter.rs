@@ -434,11 +434,19 @@ impl<'a> Painter<'a> {
         }
         let step = a.w / (values.len() - 1) as f32;
         let p = |i: usize| (a.x + i as f32 * step, a.bottom() - values[i].clamp(0.0, 1.0) * a.h);
+        // Level at a top or a bottom, otherwise on along its way: level at every value it would look like stairs.
+        let slope = |i: usize| {
+            if i == 0 || i + 1 == values.len() {
+                return 0.0;
+            }
+            let (l, r) = (p(i).1 - p(i - 1).1, p(i + 1).1 - p(i).1);
+            if l * r <= 0.0 { 0.0 } else { 2.0 * l * r / (l + r) }
+        };
         let curve = |s: &ID2D1GeometrySink| unsafe {
             for i in 1..values.len() {
                 let (p0, p1) = (p(i - 1), p(i));
-                let mx = (p0.0 + p1.0) / 2.0;
-                s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(mx, p0.1), point2: v2(mx, p1.1), point3: v2(p1.0, p1.1) });
+                let (a, b) = (v2(p0.0 + step / 3.0, p0.1 + slope(i - 1) / 3.0), v2(p1.0 - step / 3.0, p1.1 - slope(i) / 3.0));
+                s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: a, point2: b, point3: v2(p1.0, p1.1) });
             }
         };
         if fill {

@@ -73,6 +73,8 @@ pub struct Words {
     pub joiners: Phrases,
     /// Those of them that only stand before a time.
     pub at: Phrases,
+    /// After these a bare number is an hour.
+    pub hour_after: Phrases,
     pub am: Phrases,
     pub pm: Phrases,
     /// Between the hour and the minutes, or after the hour, such as `h` in `15h30`.
@@ -97,6 +99,7 @@ impl Words {
             "short" => &mut self.short,
             "joiners" => &mut self.joiners,
             "at" => &mut self.at,
+            "hour_after" => &mut self.hour_after,
             "am" => &mut self.am,
             "pm" => &mut self.pm,
             "clock" => &mut self.clock,

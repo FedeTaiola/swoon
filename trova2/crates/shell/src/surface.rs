@@ -10,6 +10,7 @@ use smooth_compose::sea::Sea;
 use smooth_compose::{Align, Gfx, Glass, GlassStyle, Layer, Painter, Shape, TextStyle};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::Edge;
+use smooth_core::date::Date;
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
@@ -310,6 +311,8 @@ pub struct Page {
     size: Rect,
     body: Option<Body>,
     grid: Option<Body>,
+    /// The day and the choice it was painted for.
+    days: Option<(Date, Option<Date>)>,
     hover: Option<Frame>,
     /// One for every card that lights up, so that they come and go by themselves.
     lit: Vec<(Rect, Frame)>,
@@ -379,6 +382,7 @@ impl Page {
             size: Rect::default(),
             body: None,
             grid: None,
+            days: None,
             hover: None,
             lit: vec![],
             halo: None,
@@ -445,8 +449,10 @@ impl Page {
     fn unfold(&self, cx: &Cx, other: &Page, open: bool, fresh: bool) -> Result<Duration> {
         let (Some(f), Some(pane)) = (&self.fold, &self.pane) else { return Ok(Duration::ZERO) };
         let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
+        let on = cx.motion.retreat();
+        let there = on.map_or(Duration::ZERO, |s| Duration::from_secs_f32(s.settle(0.004)));
         let late = |open: bool| -> Result<()> {
-            let (from, to, time, after) = if open { (fresh.then_some(0.0), 1.0, into, out) } else { (None, 0.0, out, Duration::ZERO) };
+            let (from, to, time, after) = if open { (fresh.then_some(0.0), 1.0, into, out) } else if self.out.live.is_some() { (None, 0.0, there / 2, there / 2) } else { (None, 0.0, out, Duration::ZERO) };
             fade(&f.late.visual, from, to, time, after)?;
             self.body.as_ref().map_or(Ok(()), |b| fade(&b.clip, from, to, time, after))
         };
@@ -461,10 +467,8 @@ impl Page {
             return Ok(Duration::ZERO);
         }
         f.card.solid(true, out / 2, Duration::ZERO)?;
-        let on = cx.motion.retreat();
         self.pose(cx, Some(other), false, on)?;
-        let there = on.map_or(Duration::ZERO, |s| Duration::from_secs_f32(s.settle(0.004)));
-        // The music looks different when it is small, so it melts into that while it arrives.
+        // What looks different when it is small melts into that while it arrives.
         let (time, after) = if f.hinge.is_some_and(|h| h.over) { (there / 2, there / 2) } else { (out, there) };
         fade(pane, Some(1.0), 0.0, time, after)?;
         Ok(time + after)
@@ -482,6 +486,25 @@ impl Page {
         fade(&old.clip, None, 0.0, out, Duration::ZERO)?;
         self.gone.push((self.root.clone(), old.clip.cast()?, Instant::now() + out));
         Ok(())
+    }
+
+    /// Only what moves by itself is painted again. Says whether that was enough.
+    fn patch(&mut self, cx: &Cx, w: &What, at: Rect) -> Result<bool> {
+        let (Some(f), Some(live)) = (&self.fold, self.out.live) else { return Ok(false) };
+        let mut more = Out::default();
+        let done = f.late.patch((at.w, at.h), cx.scale, live, |p| {
+            let mut ui = Ui::new(p, cx.st, cx.ctx);
+            views::more(&mut ui, w);
+            more = ui.out;
+        })?;
+        // Its places are the same ones, with new values.
+        if done && more.live == self.out.live && more.spots.len() <= self.out.spots.len() {
+            let first = self.out.spots.len() - more.spots.len();
+            self.out.spots.truncate(first);
+            self.out.spots.append(&mut more.spots);
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// `at`: the glass' target in units of the interface. `swap`: another list under the same
@@ -522,7 +545,7 @@ impl Page {
                 more = ui.out;
             })?;
             out.spots.append(&mut more.spots);
-            out.body = more.body;
+            (out.body, out.live) = (more.body, more.live);
             if f.hinge != out.hinge {
                 f.hinge = out.hinge;
                 moved = true;
@@ -555,7 +578,11 @@ impl Page {
                     } else if let Some(old) = was {
                         self.drop_part(&old.clip);
                         b.scroll = old.scroll.clamp(0.0, b.limit());
-                        glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                        glide(&b.scroller, 0.0, -(old.scroll * k).round(), None)?;
+                        // It has become shorter than where it stood: it goes there, it does not jump.
+                        if b.scroll != old.scroll {
+                            glide(&b.scroller, 0.0, -(b.scroll * k).round(), cx.motion.follow())?;
+                        }
                     }
                     // It must be in its place before it is seen for the first time.
                     b.mark(k, None)?;
@@ -575,7 +602,8 @@ impl Page {
         }
         match self.out.grid {
             Some((area, total, start)) => {
-                if self.grid.as_ref().is_none_or(|b| b.area != area || b.total != total) {
+                let fresh = self.grid.as_ref().is_none_or(|b| b.area != area || b.total != total);
+                if fresh {
                     let mut b = Body::new(cx, &self.root, area, total, true)?;
                     let was = self.grid.take();
                     b.scroll = was.as_ref().map_or(start, |o| o.scroll).clamp(0.0, b.limit());
@@ -586,7 +614,12 @@ impl Page {
                     b.mark(k, None)?;
                     self.grid = Some(b);
                 }
-                self.grid.as_mut().unwrap().paint(cx, w, true)?;
+                // The months are long to paint and stay as they are while something unfolds beside them.
+                let days = (cx.st.day, cx.st.picked);
+                if fresh || self.days != Some(days) || !cx.st.unfold.moving(Instant::now()) {
+                    self.grid.as_mut().unwrap().paint(cx, w, true)?;
+                    self.days = Some(days);
+                }
             }
             None => {
                 if let Some(b) = self.grid.take() {
@@ -721,6 +754,7 @@ impl Page {
             let q = r.h / 2.0;
             let kids = if s.heads() { &head } else { &above };
             match &s.draw {
+                Drawn::Az(..) => self.letter_sprite(cx, &mut live, s, fresh)?,
                 Drawn::Dot(col) => {
                     if live.dot.is_none() {
                         let f = Frame::new(cx.gfx, (self.size.w * 4.0, self.size.h * 2.0), 0.0, *col)?;
@@ -838,6 +872,57 @@ impl Page {
         }
         self.out.sprites = list;
         Ok(())
+    }
+    /// A letter of the jump: painted once at three times its size, then moved, grown and cleared by springs.
+    /// It comes in by the spring of panels and follows the pointer by the one of followers.
+    fn letter_sprite(&mut self, cx: &Cx, live: &mut Live, s: &Sprite, fresh: bool) -> Result<()> {
+        let Drawn::Az(l, mine, grow, alpha) = s.draw else { return Ok(()) };
+        let (k, r) = (cx.scale, px(s.r, cx.scale));
+        if live.pic.is_none() {
+            let (holder, layer) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
+            holder.Children()?.InsertAtTop(&layer.visual)?;
+            self.above.Children()?.InsertAtTop(&holder)?;
+            live.pic = Some((holder, layer));
+        }
+        let (holder, layer) = live.pic.as_ref().unwrap();
+        // A spring that is started again loses its speed: what has not moved is left alone.
+        let still = !fresh && live.sprite.r == s.r && matches!(live.sprite.draw, Drawn::Az(_, _, g, a) if (g, a) == (grow, alpha));
+        if fresh || live.sprite.draw != s.draw || layer.stale() {
+            let big = k * 3.0;
+            layer.paint(s.r.w, s.r.h, big, |p| draw_sprite(p, &cx.st.pal, &Drawn::Az(l, mine, 1.0, 1.0), p.area()))?;
+            layer.stretch()?;
+            layer.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
+            layer.visual.SetCenterPoint(Vector3 { X: r.w, Y: r.h / 2.0, Z: 0.0 })?;
+            holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
+        }
+        if still {
+            return Ok(());
+        }
+        if fresh {
+            glide(holder, r.x + 14.0 * k, r.y, None)?;
+            fade(holder, Some(0.0), alpha, cx.motion.content_in(), Duration::ZERO)?;
+        } else {
+            fade(holder, None, alpha, Duration::from_millis(90), Duration::ZERO)?;
+        }
+        glide(holder, r.x, r.y, if fresh { cx.motion.panel() } else { cx.motion.follow() })?;
+        scale(&layer.visual, None, grow, cx.motion.follow().filter(|_| !fresh), Duration::ZERO)
+    }
+    /// The letters alone, for where the pointer is now: the page is not painted again.
+    pub fn letters(&mut self, cx: &Cx, w: &What) -> Result<()> {
+        if !self.out.sprites.iter().any(|s| matches!(s.draw, Drawn::Az(..))) {
+            return Ok(());
+        }
+        let strip = views::start::letters_at(self.size.w / cx.scale, self.size.h / cx.scale);
+        self.out.sprites = views::az::sprites(cx.st, strip, &views::start::letters(cx.st));
+        self.sprites(cx, w)
+    }
+    /// Take the list to `y`, by a spring of its own: slower than the wheel, so that the way is seen.
+    pub fn jump(&mut self, cx: &Cx, w: &What, y: f32) -> Result<()> {
+        let spring = cx.motion.follow().map(|_| Spring::new(13.0, 0.92));
+        match &mut self.body {
+            Some(b) => b.go(cx, w, y, spring),
+            None => Ok(()),
+        }
     }
     /// Put a held sprite under the pointer.
     pub fn carry(&self, key: &str, x: f32, k: f32) -> Result<()> {
@@ -1336,7 +1421,10 @@ impl Surface {
                 self.old.push((was, Instant::now() + out));
             }
         } else if sized || other || dirty & views::topics(what) != 0 {
-            self.page.paint(cx, &self.glass, what, r, false)?;
+            let only = !sized && !other && dirty & views::topics(what) == views::topic::TIDE;
+            if !(only && self.page.patch(cx, what, r)?) {
+                self.page.paint(cx, &self.glass, what, r, false)?;
+            }
         }
         self.rect = r;
         self.glass.move_to(self.shape(cx, r), spring)

@@ -5,7 +5,8 @@ use crate::views::trova::due;
 use smooth_core::finder::{self, KINDS};
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
-use smooth_core::{calc, quickadd, search};
+use smooth_core::i18n::{capital, long_date};
+use smooth_core::{calc, daycount, quickadd, search};
 use smooth_platform::everything::Found;
 
 /// Pages of Windows settings people look for, with words they might type.
@@ -314,6 +315,20 @@ fn answers(q: &str) -> Vec<Hit> {
     if let Some(x) = calc::eval(q, smooth_platform::util::decimal_comma()) {
         let s = calc::show(x);
         return vec![hit(&s, due("Invio copia il risultato", "Enter copies the result"), IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000)];
+    }
+    let today = smooth_core::date::Date::of(smooth_platform::util::local_now());
+    if let Some(c) = daycount::eval(q, today) {
+        let said = |d: smooth_core::date::Date| format!("{} {}", long_date(d), d.y);
+        let (title, sub, copy) = match c {
+            daycount::Count::Days { from, to, n } => (format!("{}{}", if n < 0 { "−" } else { "" }, smooth_core::i18n::plural(n.unsigned_abs(), "day", "days")), due("da {} a {}", "from {} to {}").replacen("{}", &said(from), 1).replacen("{}", &said(to), 1), n.to_string()),
+            daycount::Count::Day(d) => {
+                let n = d.days() - today.days();
+                let far = smooth_core::i18n::plural(n.unsigned_abs(), "day", "days");
+                let sub = if n < 0 { due("{} prima di oggi", "{} before today") } else { due("{} dopo oggi", "{} after today") }.replace("{}", &far);
+                (capital(&said(d)), sub, said(d))
+            }
+        };
+        return vec![hit(&title, &sub, IconRef::Glyph(g::CALENDAR), tr("Result"), Act::Copy(copy), 1000)];
     }
     if let Some(s) = quickadd::timer(q) {
         return vec![hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990)];

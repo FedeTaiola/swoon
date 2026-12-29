@@ -3,6 +3,47 @@ python scene.py [nomi]     senza nomi, tutte"""
 import sys
 from gira import *
 SCENE = {
+ 'lettere': ('notte', dict(sole=.6, MOUSE='0.62,0.6'), '''
+wait 300
+open start
+apps
+wait 900
+letter 0.3
+wait 700
+letter 0.75
+wait 900
+letters-end
+wait 700
+'''),
+ 'velocita': ('notte', dict(sole=.2, STAGE='tray-quick', OPEN='wifi', MOUSE='0.22,0.75'), '''
+wait 500
+test 40
+wait 900
+test 180
+wait 700
+test 0
+wait 900
+'''),
+ 'marea': ('notte', dict(sole=.2, STAGE='tray-quick', OPEN='quick', MOUSE='0.6,0.5'), '''
+wait 500
+open sound
+wait 1100
+volume 0.95 700
+wait 1100
+volume 0 700
+wait 1100
+light 0.1
+wait 700
+open quick
+wait 900
+'''),
+ 'evento': ('mattina', dict(sole=.8, LIGHT=1, OPEN='home', MOUSE='0.7,0.3'), '''
+wait 500
+event Riunione
+wait 800
+event Riunione
+wait 800
+'''),
  'eroe': ('notte', dict(sole=.6, STAGE='tray-quick', MOUSE='0.62,0.6'), '''
 wait 700
 to Start 650

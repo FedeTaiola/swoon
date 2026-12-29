@@ -2,6 +2,7 @@
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
+use crate::views::trova::due;
 use smooth_compose::painter::Shared;
 use smooth_core::config::Voice;
 use smooth_core::i18n::tr;
@@ -140,6 +141,19 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::Order => (0..super::start::ORDER.len())
             .map(|n| i(if n == st.finder.order { g::CHECK } else { ' ' }, super::trova::due(super::start::ORDER[n].0, super::start::ORDER[n].1), Act::Order(n)))
             .collect(),
+        Menu::Tools => {
+            let run = |glyph, name: &str, what: &str| i(glyph, name, Act::Url(what.into()));
+            let mut v = vec![
+                run('\u{E9D9}', due("Gestione attività", "Task Manager"), "taskmgr.exe"),
+                run('\u{E756}', due("Terminale", "Terminal"), "wt.exe"),
+                run('\u{E772}', due("Gestione dispositivi", "Device Manager"), "devmgmt.msc"),
+                run('\u{EDA2}', due("Gestione disco", "Disk Management"), "diskmgmt.msc"),
+                run(g::APPS, due("App installate", "Installed apps"), "ms-settings:appsfeatures"),
+                None,
+            ];
+            v.extend(items(st, monitor, &Menu::Power));
+            v
+        }
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),

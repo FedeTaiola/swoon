@@ -9,6 +9,7 @@ use smooth_core::date::{minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
 use smooth_core::{rect, Rect};
+use smooth_platform::tray::Pace;
 
 pub const H: f32 = 40.0;
 pub const SLOT: f32 = 42.0;
@@ -467,7 +468,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         let s = icon * 1.1;
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(s, s).offset(0.0, -1.0), draw: Drawn::Mark, magnify: true, tilt: 0.0 });
         let s = ui.spot(a, tr("Start"), 6.0, Act::Toggle(What::Start));
-        s.alt = Act::Open(What::Menu(Menu::Power));
+        s.alt = Act::Open(What::Menu(Menu::Tools));
         s.pic = Some(START.into());
     });
     for t in &tasks[..n] {
@@ -497,7 +498,21 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 let at = rect(icon.right() - w + 5.0, icon.y - 4.0, w, 14.0);
                 ui.out.sprites.push(Sprite { key: format!("count:{}", t.id), r: at, draw: Drawn::Count(waiting), magnify: false, tilt: 0.0 });
             }
-            if !t.windows.is_empty() {
+            // The one that is furthest behind speaks for the app.
+            let progress = t.windows.iter().filter_map(|w| st.progress.get(w)).min_by_key(|p| p.percent);
+            if let Some(p) = progress {
+                // The dot becomes a line under the picture, and fills.
+                let col = match p.pace {
+                    Pace::Going => c.accent,
+                    Pace::Paused => c.warn,
+                    Pace::Failed => c.bad,
+                };
+                let line = rect(icon.x, r.bottom() - 6.0, icon.w, 3.4);
+                let filled = rect(line.x, line.y, (line.w * p.percent as f32 / 100.0).max(4.0), line.h);
+                // It comes first, since each goes beneath the ones before.
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: filled, draw: Drawn::Dot(col), magnify: false, tilt: 0.0 });
+                ui.out.sprites.push(Sprite { key: format!("line:{}", t.id), r: line, draw: Drawn::Dot(c.faint.alpha(c.faint.a * 0.6)), magnify: false, tilt: 0.0 });
+            } else if !t.windows.is_empty() {
                 let w = if on {
                     16.0
                 } else if t.windows.len() > 1 {

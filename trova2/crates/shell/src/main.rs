@@ -3,6 +3,7 @@ mod acts;
 mod app;
 mod claude;
 mod clips;
+mod compagno;
 mod drop;
 mod guard;
 mod icons;
@@ -15,15 +16,19 @@ mod personal;
 mod pick;
 mod render;
 mod search;
+mod speed;
 mod spotify;
 mod state;
 mod surface;
 mod take;
+mod tide;
 mod ui;
+mod unfold;
 mod uia;
 mod update;
 mod views;
 mod win;
+mod words;
 
 use smooth_platform::{taskbar, util};
 use std::time::{Duration, Instant};
@@ -92,6 +97,7 @@ fn main() {
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
+        smooth_platform::parole::OPZIONE => smooth_platform::parole::scrivi(std::path::Path::new(arg(1))),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),
         other => {

@@ -94,6 +94,9 @@ pub struct OwnEvent {
 pub struct ScreenTime {
     /// Day → app → seconds.
     pub days: BTreeMap<String, BTreeMap<String, i64>>,
+    /// Day → hour → app → seconds. Days from before this was kept have only their totals.
+    #[serde(default)]
+    pub hours: BTreeMap<String, BTreeMap<u8, BTreeMap<String, i64>>>,
 }
 
 impl ScreenTime {
@@ -101,6 +104,12 @@ impl ScreenTime {
         *self.days.entry(day.key()).or_default().entry(app.to_string()).or_default() += secs;
         let oldest = day.add(-60).key();
         self.days.retain(|k, _| *k >= oldest);
+        self.hours.retain(|k, _| *k >= oldest);
+    }
+    /// The same, knowing in which hour of the day it was.
+    pub fn add_at(&mut self, day: Date, hour: u8, app: &str, secs: i64) {
+        *self.hours.entry(day.key()).or_default().entry(hour).or_default().entry(app.to_string()).or_default() += secs;
+        self.add(day, app, secs);
     }
     pub fn total(&self, day: Date) -> i64 {
         self.days.get(&day.key()).map_or(0, |d| d.values().sum())
@@ -173,6 +182,13 @@ mod tests {
     }
     #[test]
     fn screen_time() {
+        // A file from before hours were kept still reads, and hours go with their days.
+        let mut old: ScreenTime = serde_json::from_str(r#"{"days":{"2026-12-01":{"Edge":5}}}"#).unwrap();
+        old.add_at(Date::new(2026, 12, 24), 15, "Edge", 60);
+        let again: ScreenTime = serde_json::from_str(&serde_json::to_string(&old).unwrap()).unwrap();
+        assert_eq!((again.total(Date::new(2026, 12, 1)), again.hours["2026-12-24"][&15]["Edge"]), (5, 60));
+        old.add_at(Date::new(2027, 6, 1), 1, "Edge", 1);
+        assert_eq!(old.hours.len(), 1);
         let mut s = ScreenTime::default();
         let d = Date::new(2026, 12, 24);
         s.add(d.add(-100), "Old", 5);

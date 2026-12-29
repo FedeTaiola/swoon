@@ -200,6 +200,21 @@ pub(super) fn pill(f: &mut Flow, st: &State) {
             f.gap(10.0);
             f.words(&title, &until(st, start), most, c.text);
         }
+        Pill::Punto => {
+            let Some(p) = &st.comp.forte else { return };
+            f.add(S, |ui, r| sign(ui, r.center(S, S), p.glyph, false));
+            f.gap(10.0);
+            f.words(&p.title, &p.sub, most, c.text);
+        }
+        Pill::Ciak => {
+            let Some(k) = &st.comp.ciak else { return };
+            let t = countdown(k.inizio.elapsed().as_secs() as i64);
+            f.add(S, |ui, r| ui.p.circle(r.cx(), r.cy(), 6.0, ARANCIO));
+            f.gap(8.0);
+            f.sized(&t, if t.len() > 5 { "0:00:00" } else { "00:00" }, 15.0, 400, c.text);
+            f.gap(8.0);
+            f.text(due("notifiche zitte", "all quiet"), 12.0, 400, c.dim);
+        }
         Pill::Disk => {
             f.add(S, |ui, r| sign(ui, r.center(S, S), g::DISK, true));
             f.gap(10.0);
@@ -259,6 +274,8 @@ pub fn click(st: &State) -> Option<(String, Act)> {
         Pill::Volume => open(tr("Volume").into(), Assist::Volume),
         Pill::Timer => open(tr("Timer").into(), Assist::Timer),
         Pill::Next(_, title) => open(title, Assist::Next),
+        Pill::Punto => open(st.comp.forte.as_ref().map_or(String::new(), |p| format!("{} {}", p.title, p.sub)), Assist::Rest),
+        Pill::Ciak => open(due("Stai registrando", "You are recording").into(), Assist::Rest),
         Pill::Disk => open(due("Disco quasi pieno", "Disk nearly full").into(), Assist::Disk),
         Pill::Toast => {
             let t = st.toast.as_ref()?;
@@ -303,9 +320,13 @@ fn words_height(sh: &Shared, body: &str) -> f32 {
 pub fn size(st: &State, sh: &Shared, t: Assist) -> (f32, f32) {
     let h = match topic(st, t) {
         Assist::Rest => {
-            let idea = super::idea::idea(st);
+            let idea = super::idea::current(st);
             let told = if st.told.is_empty() { 0.0 } else { GROUP + LINE * st.told.len() as f32 };
-            let buttons = if idea.is_some() { BUTTON + 10.0 } else { 0.0 };
+            let buttons = idea.as_ref().map_or(0.0, |i| {
+                let two = if i.yes.0.is_empty() && i.no.is_none() { 0.0 } else { BUTTON + 10.0 };
+                two + super::carta::mezzo_alto(st, sh, i) + super::carta::piede_alto(i) + super::carta::CAMPO + if st.comp.mem.memo.is_empty() { 0.0 } else { LINE }
+            });
+            let buttons = if idea.is_some() { buttons } else { super::carta::CAMPO + if st.comp.mem.memo.is_empty() { 0.0 } else { LINE } };
             let timer = if st.timer.is_some() { ROW } else { 0.0 };
             let noticed = super::idea::noticed(st, idea.as_ref()).map_or(0.0, |n| EDGE + if n.bars.is_some() { 2.0 * BAR } else { LINE - 8.0 });
             let number = if idea.as_ref().is_some_and(|i| i.number) { NUMBER } else { 0.0 };
@@ -320,7 +341,7 @@ pub fn size(st: &State, sh: &Shared, t: Assist) -> (f32, f32) {
             HEAD + words_height(sh, &n.body) + BUTTON + if n.aumid.is_empty() { 0.0 } else { 8.0 + 28.0 }
         }
         Assist::Disk => HEAD + 8.0 + 16.0 + BUTTON,
-        Assist::Screen => 226.0 + 38.0 * st.screen.top(st.today().add(st.screen_day), 6).len().max(1) as f32,
+        Assist::Screen => super::giornata::height(st),
     };
     (W, h + 2.0 * PAD)
 }
@@ -358,6 +379,10 @@ pub fn told(st: &State) -> Option<Told> {
             due("È nel calendario e iniziava entro 15 minuti.", "It is in the calendar and was to begin within 15 minutes.").into(),
             Some((due("Non avvisarmi degli eventi", "Do not tell me about events").to_string(), set(|c| c.alerts.events = false))),
         ),
+        Pill::Punto => {
+            let p = st.comp.forte.as_ref()?;
+            (format!("punto{}", p.id), p.glyph, format!("{} {}", p.title, p.sub), p.why.clone(), None)
+        }
         Pill::Disk => {
             let day = st.today();
             (
@@ -375,6 +400,10 @@ pub fn told(st: &State) -> Option<Told> {
                 To::Limits => (due("Un limite AI è cambiato.", "An AI limit has changed.").into(), Some((due("Non avvisarmi dei limiti", "Do not tell me about limits").to_string(), set(|c| c.ai.warn = false)))),
                 To::Thread(_) => (due("Un agente di T3 Code si è fermato o ha finito.", "An agent of T3 Code has stopped or is done.").into(), Some((due("Non parlarmi degli agenti", "Do not tell me about agents").to_string(), set(|c| c.alerts.agents = Agents::Off)))),
                 To::Update => (due("Riguarda la versione di Swoon.", "It is about the version of Swoon.").into(), None),
+                To::Sender if n.aumid.is_empty() && n.link.is_some() => (
+                    due("Uno scaricamento è finito.", "A download is complete.").to_string(),
+                    Some((due("Non dirmi dei file scaricati", "Do not tell me about downloads").to_string(), set(|c| c.alerts.downloads = false))),
+                ),
                 To::Sender if n.aumid.is_empty() => (due("È la risposta a qualcosa che hai fatto o avviato.", "It is the answer to something you did or started.").to_string(), None),
                 To::Sender => (
                     due("{} è tra le app che possono parlare.", "{} is one of the apps that may speak.").replace("{}", &n.app),
@@ -460,7 +489,7 @@ pub fn draw(ui: &mut Ui, t: Assist) {
     let mut a = ui.p.area().inset(PAD, PAD);
     match topic(st, t) {
         Assist::Rest => {
-            let idea = super::idea::idea(st);
+            let idea = super::idea::current(st);
             mark(ui, rect(0.0, 0.0, W, SEA_H), idea.as_ref().map(|i| i.mood).filter(|m| *m != Mood::Calm).unwrap_or(at_ease(st)));
             a.cut_top(SEA_H - PAD);
             let number = idea.as_ref().is_some_and(|i| i.number);
@@ -480,15 +509,32 @@ pub fn draw(ui: &mut Ui, t: Assist) {
             };
             // Rather a little smaller than cut off.
             let size = (big * top.w / (ui.p.measure(&title, big, 400) + 2.0)).clamp(12.5, big);
-            ui.text(&title, rect(top.x, top.y + 2.0, top.w, line), size, 400, c.text);
+            // Room for the tails of its letters.
+            ui.text(&title, rect(top.x, top.y - 1.0, top.w, line + 6.0), size, 400, c.text);
             ui.text(&sub, rect(top.x, top.y + 2.0 + line, top.w, 18.0), 12.5, 400, c.dim);
             if let Some(i) = &idea {
-                let (mut r, no) = (a.cut_top(BUTTON), due("Non ora", "Not now"));
-                let less = r.cut_right(ui.p.measure(no, 13.0, 400).ceil() + 30.0);
-                r.cut_right(8.0);
-                ui.slim(r, None, i.yes.0, Kind::Primary, i.yes.1.clone());
-                ui.slim(less, None, no, Kind::Quiet, Act::NotNow(i.id.clone()));
-                a.cut_top(10.0);
+                let h = super::carta::mezzo_alto(st, ui.p.shared(), i);
+                super::carta::mezzo(ui, a.cut_top(h), i);
+                let (no, less) = i.no.clone().unwrap_or((due("Non ora", "Not now"), Act::NotNow(i.id.clone())));
+                match (i.yes.0, no) {
+                    // The user is asked for nothing.
+                    ("", _) if i.no.is_none() => {}
+                    (yes, no) => {
+                        let mut r = a.cut_top(BUTTON);
+                        if yes.is_empty() {
+                            ui.slim(r, None, no, Kind::Normal, less);
+                        } else {
+                            if !no.is_empty() {
+                                let q = r.cut_right(ui.p.measure(no, 13.0, 400).ceil() + 30.0);
+                                r.cut_right(8.0);
+                                ui.slim(q, None, no, Kind::Quiet, less);
+                            }
+                            ui.slim(r, None, yes, Kind::Primary, i.yes.1.clone());
+                        }
+                        a.cut_top(10.0);
+                    }
+                }
+                super::carta::piede(ui, a.cut_top(super::carta::piede_alto(i)), i);
             }
             if let Some(t) = &st.timer {
                 row(ui, a.cut_top(ROW), g::TIMER, word(t), &left(t), false, Act::Open(What::Assist(Assist::Timer)));
@@ -528,6 +574,12 @@ pub fn draw(ui: &mut Ui, t: Assist) {
                 }
                 ui.para(&t.why, r, 12.0, c.text);
             }
+            if !st.comp.mem.memo.is_empty() {
+                let n = st.comp.mem.memo.len();
+                let words = if n == 1 { due("Un promemoria aspetta", "One reminder waits").into() } else { due("{} promemoria aspettano", "{} reminders wait").replace("{}", &n.to_string()) };
+                row(ui, a.cut_top(LINE), g::BELL, &words, due("Togli", "Remove"), false, Act::Comp(crate::compagno::Cosa::Togli(false)));
+            }
+            super::carta::campo(ui, a.cut_top(super::carta::CAMPO));
         }
         Assist::Timer => {
             let Some(t) = &st.timer else { return };
@@ -604,6 +656,16 @@ pub fn draw(ui: &mut Ui, t: Assist) {
                 ui.p.unclip();
             }
             let two = a.cut_top(BUTTON).columns(2, 8.0);
+            // A downloaded file: what starts something is only shown where it is.
+            if let Some(path) = n.link.as_ref().filter(|_| n.aumid.is_empty()) {
+                if smooth_core::downloads::starts_something(path) {
+                    ui.slim(two[0], None, tr("Close"), Kind::Normal, Act::NoteDismiss(n.id));
+                } else {
+                    ui.slim(two[0], None, tr("Open"), Kind::Primary, Act::Url(path.clone()));
+                }
+                ui.slim(two[1], None, due("Nella cartella", "Show in folder"), Kind::Normal, Act::Reveal(path.clone()));
+                return;
+            }
             if n.aumid.is_empty() {
                 ui.slim(two[0].inset(0.0, 0.0), None, tr("Close"), Kind::Normal, Act::NoteDismiss(n.id));
                 return;
@@ -624,7 +686,7 @@ pub fn draw(ui: &mut Ui, t: Assist) {
             a.cut_top(16.0);
             ui.slim(a.cut_top(BUTTON), None, tr("Free up space"), Kind::Primary, Act::Url("ms-settings:storagesense".into()));
         }
-        Assist::Screen => super::widgets::screen(ui, a, true),
+        Assist::Screen => super::giornata::draw(ui, a),
     }
 }
 

@@ -39,6 +39,9 @@ struct Film {
     deck: Option<Deck>,
     from: Option<([f32; 5], f32, Card)>,
     volume: Option<(f32, f32, Instant, f32)>,
+    /// The box of the speed test, and its needle.
+    dial: Option<(Animated, Animated)>,
+    tide: Option<crate::tide::Tide>,
     pool: Direct3D11CaptureFramePool,
     dev: ID3D11Device,
     dc: ID3D11DeviceContext,
@@ -145,9 +148,32 @@ impl Film {
             }
         }
         self.cards();
+        if self.st.unfold.moving(now) {
+            self.dirty |= topic::VIEW;
+        }
+        if let Some((h, needle)) = &self.dial {
+            (self.st.speed.height, self.st.speed.needle) = (h.value(now), needle.value(now));
+            self.dirty |= topic::VIEW;
+            if self.st.speed.reading.is_none() && h.settled(now) {
+                (self.dial, self.st.speed.last) = (None, None);
+            }
+        }
+        if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Sound))) {
+            let to = quick::tides(&self.st, self.o.ctx);
+            let spring = if self.st.tide.is_none() { self.motion.panel() } else { self.motion.follow() };
+            let t = self.tide.get_or_insert_with(|| crate::tide::Tide::new(Default::default(), now));
+            t.go(to, spring, now);
+            let moves = t.step(now);
+            if moves || self.st.tide != Some(t.look) {
+                self.dirty |= topic::TIDE;
+            }
+            self.st.tide = Some(t.look);
+        } else {
+            (self.tide, self.st.tide) = (None, None);
+        }
         if self.dirty != 0 {
             let d = std::mem::take(&mut self.dirty);
-            self.o.refresh(&self.st, self.motion, &self.shown, d)?;
+            let t = Instant::now(); self.o.refresh(&self.st, self.motion, &self.shown, d)?; if std::env::var("TEMPI").is_ok() { eprintln!("ridisegno {:.1} ms?", t.elapsed().as_secs_f32() * 1000.0); }
             let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -289,6 +315,10 @@ impl Film {
                     self.dirty |= topic::VIEW;
                 }
                 "click" => self.click()?,
+                "light" => {
+                    let v: f32 = w[1].parse().unwrap();
+                    self.st.screens.iter_mut().for_each(|s| s.level = v);
+                }
                 "volume" => {
                     let ms: f32 = w[2].parse().unwrap();
                     self.down = true;
@@ -361,6 +391,48 @@ impl Film {
                     self.o.with(&self.st, self.motion, Slot::Bar(Island::Clock), |cx, s| s.page.turn_weeks(cx, &What::Home, by, None).unwrap());
                 }
                 "size" => self.st.cfg.bar.resize(Card::ALL[w[1].parse::<usize>().unwrap()], Span::ALL[w[2].parse::<usize>().unwrap()]),
+                // All the apps, then a letter of them by its place among the others, 0 to 1.
+                "apps" => {
+                    self.st.all_apps = true;
+                    self.dirty |= topic::ALL;
+                }
+                "letter" => {
+                    let all = crate::views::start::letters(&self.st);
+                    let h = crate::views::start::LETTERS_H;
+                    let y = w[1].parse::<f32>().unwrap() * h;
+                    let (l, first) = all[crate::views::az::at(all.len(), h, y)];
+                    (self.st.az.y, self.st.az.letter) = (Some(y), Some(l));
+                    self.st.unfold.go("az", 1.0, self.motion.panel(), Instant::now());
+                    let to = crate::views::start::letter_y(&self.st, first) - 100.0;
+                    self.o.with(&self.st, self.motion, Slot::Pop, |cx, s| {
+                        s.page.jump(cx, &What::Start, to).unwrap();
+                        s.page.letters(cx, &What::Start).unwrap()
+                    });
+                }
+                "letters-end" => {
+                    self.st.az.y = None;
+                    self.st.unfold.go("az", 0.0, self.motion.panel(), Instant::now());
+                    self.o.with(&self.st, self.motion, Slot::Pop, |cx, s| s.page.letters(cx, &What::Start).unwrap());
+                }
+                "event" => {
+                    let name = w[1].to_string();
+                    let key = crate::views::home::key(self.st.events.iter().find(|e| e.title.starts_with(&name)).unwrap());
+                    self.st.unfold.one(&key, self.motion.panel(), Instant::now());
+                }
+                "test" => {
+                    use crate::speed::{Phase, Reading};
+                    let v: f32 = w[1].parse().unwrap();
+                    let now = Instant::now();
+                    let (h, n) = self.dial.get_or_insert_with(|| (Animated::new(crate::views::speed::REST), Animated::new(0.0)));
+                    if v > 0.0 {
+                        self.st.speed.reading = Some(Reading { phase: Phase::Down, ping: 18, down: v, up: 0.0 });
+                        n.go(now, v, self.motion.follow());
+                    } else {
+                        self.st.speed.last = self.st.speed.reading.take();
+                        n.go(now, 0.0, self.motion.panel());
+                    }
+                    h.go(now, if v > 0.0 { crate::views::speed::FULL } else { crate::views::speed::REST }, self.motion.panel());
+                }
                 "quiet" => {
                     (self.st.toast, self.st.code, self.st.timer, self.st.agents, self.st.disk, self.st.volume_until) = (None, None, None, None, None, None);
                     self.st.events = crate::render::demo(true, None, None).events;
@@ -456,7 +528,7 @@ fn cinema() -> Result<()> {
             st, o, motion, pool, dev, dc,
             shown: Shown::default(),
             dirty: topic::ALL,
-            glide: None, hover: None, down: false, deck: None, from: None, volume: None,
+            glide: None, hover: None, down: false, deck: None, from: None, volume: None, dial: None, tide: None,
             pix: vec![], size: (w, h), next: now, out: None, late: 0, most: 0, track: vec![], began: now,
         };
         if let Some(n) = env("OPEN") {

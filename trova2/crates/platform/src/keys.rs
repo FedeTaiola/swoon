@@ -22,6 +22,8 @@ pub enum Key {
     Search,
     /// Win+C: the assistant.
     Assist,
+    /// Win+X: the tools of Windows.
+    Tools,
     /// Win+V: what was copied.
     Clips,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
@@ -280,6 +282,7 @@ impl Machine {
                     0x41 if !self.shift => Some(Key::Quick),
                     0x42 if !self.shift => Some(Key::Tray),
                     0x43 if !self.shift => Some(Key::Assist),
+                    0x58 if !self.shift => Some(Key::Tools),
                     0x4E if on.notes && !self.shift => Some(Key::Notifications),
                     // Win+Shift+S is a screenshot and stays with Windows.
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
@@ -334,6 +337,12 @@ fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
 pub fn paste() {
     unsafe {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
+    }
+}
+/// Win+H for the user: the dictation of Windows, into whatever field has the keyboard.
+pub fn dictate() {
+    unsafe {
+        SendInput(&[press(VK_LWIN, false), press(VK_H, false), press(VK_H, true), press(VK_LWIN, true)], size_of::<INPUT>() as i32);
     }
 }
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
@@ -566,6 +575,16 @@ mod tests {
         assert_eq!(v[3], Verdict { swallow: false, mask: true, key: None }, "start must not open afterwards");
         // Without the Windows key of ours it stays with Windows.
         let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(LWIN, true), (C, true), (C, false), (LWIN, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn win_x_opens_the_tools() {
+        let press = [(LWIN, true), (0x58, true), (0x58, false), (LWIN, false)];
+        let v = run(&mut Machine::default(), &ALL, &press);
+        assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Tools) });
+        assert!(v[2].swallow);
+        // Without the Windows key of ours it stays with Windows.
+        let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &press);
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }
     #[test]

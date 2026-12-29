@@ -124,7 +124,9 @@ fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
     i += after.map_or(0, |h| h.1);
     t.pm = t.pm.or(before.or(after).map(|h| h.0));
     t.dotted &= t.pm.is_none();
-    (t.sure || t.pm.is_some()).then_some(())?;
+    // In some languages a bare number after "at" is an hour: "alle 15".
+    let bare = ends_with(say, |w| &w.hour_after, &low[..at]) > 0;
+    (t.sure || t.pm.is_some() || bare).then_some(())?;
     Some((t.minutes()?, i - at, t.dotted))
 }
 
@@ -245,6 +247,14 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
     (!title.is_empty()).then_some(Entry { title, day: day.unwrap_or(page), minutes })
 }
 
+/// Google Calendar with a new event filled in: an hour long, or the whole day. Times are the local ones.
+pub fn google(e: &Entry) -> String {
+    let key = |d: Date| format!("{:04}{:02}{:02}", d.y, d.m, d.d);
+    let at = |m: i64| format!("{}T{:02}{:02}00", key(e.day.add(m / 1440)), m % 1440 / 60, m % 60);
+    let dates = e.minutes.map_or_else(|| format!("{}/{}", key(e.day), key(e.day.add(1))), |m| format!("{}/{}", at(m), at(m + 60)));
+    format!("https://calendar.google.com/calendar/render?action=TEMPLATE&text={}&dates={dates}", crate::search::encode(&e.title))
+}
+
 /// The wide letters and signs of a Chinese or Japanese keyboard as ordinary ones.
 fn narrow(text: &str) -> String {
     let one = |c: char| match c {
@@ -353,6 +363,20 @@ mod tests {
         assert_eq!(p("Buy 2 tickets"), Some(("Buy 2 tickets".into(), t, None)));
         assert_eq!(p("15:00"), None);
         assert_eq!(p("  "), None);
+    }
+    #[test]
+    fn italian_phrases_and_the_way_to_google() {
+        let t = Date::new(2026, 12, 29); // Tuesday
+        let say = self::say(&["it", "en"]);
+        let p = |s: &str| read(&say, s, t, t).map(|e| (e.title, e.day, e.minutes));
+        assert_eq!(p("Dentista giovedì alle 15"), Some(("Dentista".into(), t.add(2), Some(900))));
+        assert_eq!(p("Cena domani ore 18:30"), Some(("Cena".into(), t.add(1), Some(1110))));
+        assert_eq!(p("Palestra dopodomani alle ore 7"), Some(("Palestra".into(), t.add(2), Some(420))));
+        assert_eq!(p("Chiamare Luca lunedi"), Some(("Chiamare Luca".into(), t.add(6), None)));
+        assert_eq!(p("Cena per 4"), Some(("Cena per 4".into(), t, None)));
+        let url = google(&Entry { title: "Cena & film".into(), day: t, minutes: Some(23 * 60 + 30) });
+        assert!(url.ends_with("text=Cena%20%26%20film&dates=20261229T233000/20261230T003000"), "{url}");
+        assert!(google(&Entry { title: "Ferie".into(), day: t, minutes: None }).ends_with("dates=20261229/20261230"));
     }
     #[test]
     fn a_price_is_not_a_time() {

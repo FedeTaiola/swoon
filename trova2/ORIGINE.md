@@ -23,6 +23,8 @@ Licenza GPL-3.0 (`LICENSE`), come Trova; i moduli `motion`, `shapes` e `compose`
 - **Altri PC:** Poppins e le librerie di Visual C++ sono dentro il programma (`compose/res`, `.cargo/config.toml`).
 - **Installazione:** un doppio clic installa; avvio con un'attività pianificata più la chiave Run (`shell/src/install.rs`, `--startup`).
 - **Tasto Windows:** l'aggancio si rinnova ogni minuto (`keys::renew`); se si apre lo Start di Windows, si apre il nostro (`instead_of_start`).
+- **Presi da smooth 0.7.0 il 29/12/2026,** nei nostri menu e con i nostri colori: prova di velocità (`platform/src/speed.rs`), dischi e chiavette (`drives.rs`), cuffie (`headset.rs`), testo nelle immagini (`ocr.rs`), scaricamenti (`downloads.rs`), avanzamento sotto le icone (`tray.rs`), parole dei brani (`shell/src/words.rs`), codice QR.
+- **Nostro, il companion in grande:** `shell/src/compagno.rs`, `views/{carta,puntini,sapevi,risposte,giornata}.rs`, `core/src/{chiedi,quando}.rs`, `platform/src/{converti,parole}.rs`; il salto alla lettera è in `views/az.rs`. Cosa sa fare tutto: `GUIDA.md`.
 
 ## Comandi (da `trova2/`)
 | Comando | Cosa fa |

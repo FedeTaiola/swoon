@@ -128,6 +128,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.home.notifications = false;
             What::Home
         }
+        "home-event" | "home-add" => {
+            if let Some(e) = st.events.iter_mut().filter(|e| !e.all_day && e.end > st.now).min_by_key(|e| e.start) {
+                (e.place, e.link) = ("Via di esempio 3".into(), Some("https://meet.google.com/abc-defg-hij".into()));
+            }
+            let key = st.events.iter().filter(|e| !e.all_day && e.end > st.now).min_by_key(|e| e.start).map(|e| format!("ev:{}|{}", e.start, e.title));
+            if name == "home-add" {
+                st.unfold.go(crate::views::home::PHRASE, 1.0, None, Instant::now());
+                st.drafts.insert(Field::Agenda, TextBox::new("Dentista giovedì alle 15"));
+                st.field = Some(Field::Agenda);
+            } else if let Some(k) = key {
+                st.unfold.go(&k, 1.0, None, Instant::now());
+            }
+            What::Home
+        }
+        "sky-day" => {
+            (st.tab, st.sky_day) = (Tab::Sky, 2);
+            What::Home
+        }
         "month" => {
             st.picked = Some(st.day.add(3));
             What::Home
@@ -162,6 +180,27 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             (st.results, st.counts) = crate::search::look(st, "no");
             What::Start
         }
+        "search-days" => {
+            st.drafts.insert(Field::Search, TextBox::new("31/12 - oggi"));
+            st.field = Some(Field::Search);
+            (st.results, st.counts) = crate::search::look(st, "31/12 - oggi");
+            st.selected = 0;
+            What::Start
+        }
+        // The wave of the letters as it stands while one is pressed.
+        "all-letters" => {
+            st.all_apps = true;
+            // As many as on a real computer, in the order they are read in.
+            for n in ["Audacity", "Blender", "Discord", "Foto", "Gimp", "Impostazioni", "Krita", "Lettore", "Obs Studio", "Posta", "Registratore", "Spotify", "Steam", "Visual Studio Code", "Word", "Xbox", "Zoom"] {
+                st.apps.push(smooth_platform::apps::App { id: n.into(), name: n.into(), ..Default::default() });
+            }
+            st.apps.sort_by_key(|a| a.name.to_lowercase());
+            let all = crate::views::start::letters(st);
+            let (h, i) = (crate::views::start::LETTERS_H, all.len() / 2);
+            (st.az.y, st.az.held, st.az.letter) = (Some((i as f32 + 0.5) * h / all.len().max(1) as f32), true, all.get(i).map(|x| x.0));
+            st.unfold.go("az", 1.0, None, Instant::now());
+            What::Start
+        }
         "code" => What::Code,
         "update" | "updating" | "updated" | "stuck" => {
             st.update = new_version(name != "updated");
@@ -172,7 +211,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Update
         }
-        "clips" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" => {
+        "clips" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" | "clips-qr" | "clips-text" | "shot-text" => {
             copy(st);
             if name.ends_with("pictures") {
                 st.sort = Sort::Pictures;
@@ -186,8 +225,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.field = Some(Field::Clips);
             st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
             st.selected = st.newest();
+            if matches!(name, "clips-qr" | "clips-text" | "shot-text") {
+                let want = |k: &StashKind| if name == "clips-qr" { matches!(k, StashKind::Text(t) if t.starts_with("http")) } else { matches!(k, StashKind::Image(_)) };
+                st.texts = st.stash.items.iter().filter_map(|i| Some((i.face()?.to_string(), "Teorema di Rolle".to_string()))).collect();
+                st.selected = st.clips.iter().position(|id| st.stash.get(*id).is_some_and(|i| want(&i.kind))).unwrap_or(0);
+            }
             match name {
-                "shot" => What::Shot,
+                "shot" | "shot-text" => What::Shot,
                 "pill-shot" => {
                     (st.track, st.code) = (None, None);
                     What::Island(Island::Pill)
@@ -266,11 +310,65 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Quick(Quick::Main)
         }
+        "wifi-speed" | "wifi-speed-half" | "wifi-result" => {
+            st.speed.height = 112.0;
+            if name != "wifi-result" {
+                let r = crate::speed::Reading { phase: crate::speed::Phase::Down, ping: 18, down: 41.6, up: 0.0 };
+                (st.speed.reading, st.speed.height, st.speed.needle) = (Some(r), if name == "wifi-speed" { 330.0 } else { 235.0 }, 41.6);
+            } else {
+                let r = crate::speed::Reading { phase: crate::speed::Phase::Done, ping: 18, down: 41.6, up: 12.4 };
+                st.speed.result = Some((st.net.name.clone(), r));
+            }
+            What::Quick(Quick::Wifi)
+        }
+        "power-disks" => {
+            use smooth_platform::stats::Disk;
+            let disk = |letter, label: &str, free: u64, total: u64| Disk { letter, label: label.into(), free: free << 30, total: total << 30, busy: 0.0 };
+            st.stats.disks = vec![disk('C', "", 88, 476), disk('D', "Data", 40, 931)];
+            st.drives = vec![smooth_platform::drives::Drive { number: 2, disks: vec![disk('E', "Stick", 12, 32)] }];
+            let now = Instant::now();
+            for s in 0..=30u64 {
+                let t = now.checked_sub(Duration::from_secs(60 - s * 2)).unwrap_or(now);
+                crate::views::power::keep(&mut st.minute, t, 0.25 + 0.2 * (s as f32 * 0.4).sin().abs(), 0.55 + 0.02 * (s as f32 * 0.2).sin());
+            }
+            What::Quick(Quick::Power)
+        }
+        "words" | "words-off" => {
+            use smooth_core::lyrics::Line;
+            st.words.tab = true;
+            st.cfg.general.lyrics = name == "words";
+            let text = ["La sera arriva piano", "sopra i tetti di città", "accendo solo una luce", "e il resto resta là", "Se passi, fai un cenno", "la porta è aperta già"];
+            st.words.lines = Some(text.iter().enumerate().map(|(i, t)| Line { at: 20.0 * i as f64, text: t.to_string() }).collect());
+            st.words.at = 2.0;
+            What::Quick(Quick::Music)
+        }
+        "bar-progress" => {
+            use smooth_platform::tray::{Pace, Progress};
+            let windows: Vec<isize> = st.wins.iter().map(|w| w.hwnd).collect();
+            st.progress = windows.iter().zip([(64, Pace::Going), (30, Pace::Paused), (80, Pace::Failed)]).map(|(w, (percent, pace))| (*w, Progress { percent, pace })).collect();
+            return Some(vec![]);
+        }
+        "downloaded" => {
+            let note = smooth_platform::notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: "dispensa.pdf".into(), body: "Scaricato · 2,1 MB".into(), at: 0, face: None, link: Some("C:\\dispensa.pdf".into()), insists: false };
+            st.reading = Some(note);
+            What::Assist(Assist::Note)
+        }
         "sound" => What::Quick(Quick::Sound),
+        "sound-low" | "sound-full" | "sound-mute" => {
+            let v = if name == "sound-low" { 0.0 } else { 1.0 };
+            (st.sound.volume, st.sound.muted) = (v, name == "sound-mute");
+            st.screens.iter_mut().for_each(|s| s.level = v);
+            if name == "sound-full" {
+                let one = st.sound.devices[1].clone();
+                st.sound.devices.extend((0..3).map(|i| os::audio::Device { id: format!("{i}"), name: format!("HDMI {i}"), ..one.clone() }));
+            }
+            What::Quick(Quick::Sound)
+        }
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
+        "menu-tools" => What::Menu(Menu::Tools),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
@@ -307,6 +405,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         }
                         Assist::Rest
                     }
+                    a if crate::compagno::finta(st, a).is_some() => Assist::Rest,
                     "timer" => {
                         st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: false });
                         Assist::Timer
@@ -319,6 +418,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         Assist::Disk
                     }
                     "screen" => Assist::Screen,
+                    "day" | "week" => {
+                        let day = st.today();
+                        for (h, m) in [(8, 25), (9, 45), (10, 58), (11, 40), (12, 8), (13, 15), (14, 50), (15, 60), (16, 35), (17, 22), (18, 12)] {
+                            st.screen.add_at(day, h, if h < 13 { "Notepad" } else { "Calculator" }, m * 60);
+                        }
+                        st.week_view = a == "week";
+                        Assist::Screen
+                    }
                     _ => return None,
                 })
             }
@@ -356,6 +463,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 if mode == "next" {
                     st.events[0].start = st.now + 720;
+                }
+                if matches!(mode, "punto" | "ciak") {
+                    crate::compagno::finta(st, if mode == "ciak" { "gira" } else { "puntini" });
+                    st.comp.forte = crate::compagno::forte(st);
                 }
                 What::Island(Island::Pill)
             }
@@ -745,7 +856,16 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
-    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
+    let bt = |n: &str, connected, battery| {
+        use smooth_core::bluetooth::DeviceKind::*;
+        let kind = match n.chars().next() {
+            Some('H' | 'C') => Headphones,
+            Some('M') => Mouse,
+            Some('K') => Keyboard,
+            _ => Speaker,
+        };
+        os::net::Bluetooth { name: n.into(), connected, battery, kind, container: n.len() as u128, audio: matches!(kind, Headphones | Speaker) }
+    };
     st.net = os::net::Net {
         online: true,
         name: "Lighthouse".into(),
@@ -757,6 +877,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
         blocked: false,
         failed: Some("Harbour Guest".into()),
+        asked: vec![],
         devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
     };
     st.wifi_ask = Some("Library".into());
@@ -826,6 +947,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         day: true,
         hours: (0..24).map(|i| (((16 + i) % 24) as u8, 17.0 - i as f32 * 0.4, if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, i as f32 * 7.0 % 60.0)).collect(),
         days: (0..7).map(|i| (day.add(i), 6.0 + i as f32, 15.0 + (i % 3) as f32 * 2.0, [Sky::Partly, Sky::Rain, Sky::Clear][i as usize % 3])).collect(),
+        week: (0..7).map(|d| (0..24).map(|h| (h as u8, 9.0 + d as f32 + 7.0 * ((h as f32 - 8.0) / 24.0 * std::f32::consts::TAU).sin(), Sky::Partly, ((d * 31 + h * 3) % 80) as f32)).collect()).collect(),
+        uv: Some(4.6),
+        air: Some(18.0),
         sun: vec![(478, 1001), (478, 1002)],
         place: "Torino".into(),
     });
@@ -872,7 +996,7 @@ mod tests {
             }
             sea.unfold(true, Some(smooth_motion::Spring::new(15.0, 0.78)))?;
             sea.dive()?;
-            for m in [Mood::Soon(20), Mood::Soon(9), Mood::Music, Mood::Happy, Mood::Hello, Mood::No, Mood::Calm] {
+            for m in [Mood::Pensa, Mood::Soon(20), Mood::Soon(9), Mood::Music, Mood::Happy, Mood::Hello, Mood::No, Mood::Calm] {
                 sea.mood(m, true)?;
                 sea.rise(true, true)?;
                 sea.rise(false, true)?;

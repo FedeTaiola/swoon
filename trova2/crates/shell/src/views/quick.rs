@@ -3,6 +3,7 @@
 //! from how high it is, so it looks right on every screen. An opened card fills the frame.
 //! The arrangement is Trova's, what moves it is smooth's.
 use super::bar::{net_glyph, volume_glyph};
+use super::{devices, power, speed, words};
 use super::trova::*;
 use crate::state::*;
 use crate::ui::*;
@@ -185,7 +186,7 @@ fn along(t: f32, v: [f32; 3]) -> f32 {
     if t <= 1.0 { v[0] + (v[1] - v[0]) * t } else { v[1] + (v[2] - v[1]) * (t - 1.0) }
 }
 /// Paint something that is only partly there yet.
-fn seen(ui: &mut Ui, o: f32, draw: impl FnOnce(&mut Ui)) {
+pub fn seen(ui: &mut Ui, o: f32, draw: impl FnOnce(&mut Ui)) {
     if o > 0.99 {
         return draw(ui);
     }
@@ -314,7 +315,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         // The cover glides by itself, the rest of the music keeps its place.
         _ => (r[0], 0.0),
     };
-    ui.out.hinge = Some(Hinge { from, to: full, shift, over: q == Quick::Music });
+    ui.out.hinge = Some(Hinge { from, to: full, shift, over: matches!(q, Quick::Music | Quick::Sound) });
     if q == Quick::Music {
         ground(ui, full, Card::Music);
     }
@@ -325,7 +326,8 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         Quick::Bluetooth => bluetooth(ui, rect(full.x, full.y, full.w, 76.0), 1.0),
         Quick::Power => battery_and_load(ui, rect(full.x, full.y, full.w, 92.0)),
         Quick::Tray => tray_head(ui, rect(full.x, full.y, full.w, HEAD)),
-        _ => volume(ui, rect(full.x, full.y + 14.0, full.w, 26.0)),
+        // All of it comes with `more`.
+        _ => {}
     }
 }
 /// A closed card. All of it opens; what has a click of its own lies on top.
@@ -370,25 +372,34 @@ pub fn more(ui: &mut Ui, q: Quick) {
     let under = |y: f32, side: f32| rect(r.x + side, r.y + y, r.w - side * 2.0, r.h - y - 8.0);
     match q {
         Quick::Music => {
-            let list = under(base(Card::Music, Span::Medium), 6.0);
-            ui.out.body = Some((list, songs(ui.st).iter().map(Song::height).sum::<f32>().max(1.0)));
+            let mut list = under(base(Card::Music, Span::Medium), 6.0);
+            words::tabs(ui, list.cut_top(words::TABS));
+            if ui.st.words.tab {
+                words::draw(ui, list);
+            } else {
+                ui.out.body = Some((list, songs(ui.st).iter().map(Song::height).sum::<f32>().max(1.0)));
+            }
         }
         Quick::Wifi => wifi_list(ui, under(80.0, 8.0)),
         Quick::Bluetooth => blue_list(ui, under(80.0, 8.0)),
         // The volume, and under it all there is about the light.
         Quick::Sound => {
-            let mut a = under(50.0, 16.0);
-            a.cut_left(INDENT - 16.0);
-            outputs(ui, &mut a, true);
-            a.cut_top(8.0);
-            ui.text(due("Volume di ogni app", "Volume of each app"), rect(r.x + 16.0, a.cut_top(24.0).y, a.w, 24.0), 11.0, 400, c.dim);
-            // The apps keep the same room while they come and go, and the light is always there whole.
-            let rows = (ui.st.fill[Card::Levels as usize].max(3) as f32).min(((a.h - LIGHT) / APP).floor());
-            ui.out.body = Some((rect(r.x + 10.0, a.y, r.w - 24.0, rows * APP), ui.st.sound.sessions.len().max(1) as f32 * APP));
-            let y = a.y + rows * APP + 14.0;
-            light(ui, rect(r.x, y, r.w, 26.0));
-            commands(ui, rect(r.x + 14.0, y + 40.0, r.w - 28.0, 76.0));
-            theme(ui, rect(r.x + 14.0, y + 124.0, r.w - 28.0, 34.0));
+            // The apps keep the same room while they come and go.
+            let [t, o, a, b, d] = sound_page(r.inset(14.0, 14.0), ui.st.sound.devices.len(), ui.st.fill[Card::Levels as usize].max(ui.st.sound.sessions.len()));
+            ui.out.live = Some(t);
+            match brightness(ui.st, ui.ctx) {
+                Some(s) => {
+                    let (level, monitor) = (s.level, s.monitor);
+                    let v = t.columns(2, 10.0);
+                    sea(ui, v[0]);
+                    sun(ui, v[1], level, monitor);
+                }
+                None => sea(ui, t),
+            }
+            all_outputs(ui, o);
+            ui.out.body = Some((rect(r.x + 12.0, a.y, r.w - 26.0, a.h), ui.st.sound.sessions.len().max(1) as f32 * APP));
+            commands(ui, b);
+            theme(ui, d, true);
         }
         Quick::Power => memory(ui, under(base(Card::Computer, Span::Medium), 16.0)),
         Quick::Tray => {
@@ -403,8 +414,127 @@ pub fn more(ui: &mut Ui, q: Quick) {
         _ => {}
     }
 }
-/// How much the light and its commands take on the page of the volume, with the air over them.
-const LIGHT: f32 = 14.0 + 26.0 + 14.0 + 76.0 + 8.0 + 34.0 + 6.0;
+/// The page of volume and light, from top to bottom: the two pictures, the outputs, the apps, the commands, the theme.
+/// The pictures take what the others leave, so that nothing stays empty on any screen.
+fn sound_page(mut a: Rect, outputs: usize, apps: usize) -> [Rect; 5] {
+    const LEAST: f32 = 170.0;
+    let rows = outputs.max(1).div_ceil(2) as f32;
+    let (mut out, mut cmd) = (if outputs > 4 { 32.0 } else { 50.0 }, 56.0);
+    let rest = |out: f32, cmd: f32| a.h - (36.0 + 10.0) - (cmd * 2.0 + 8.0 + 12.0) - (rows * out + (rows - 1.0) * 7.0 + 12.0) - 8.0;
+    let list = (apps.max(1) as f32).min(((rest(out, cmd) - LEAST) / APP).floor()).max(1.0) * APP;
+    // On a tall screen the buttons get some of it too.
+    let more = (rest(out, cmd) - list - 460.0).max(0.0);
+    cmd += (more / 4.0).min(24.0);
+    out += (more / 8.0).min(12.0);
+    let top = a.cut_top(rest(out, cmd) - list);
+    a.cut_top(12.0);
+    let o = a.cut_top(rows * out + (rows - 1.0) * 7.0);
+    a.cut_top(8.0);
+    let l = a.cut_top(list);
+    a.cut_top(12.0);
+    let b = a.cut_top(cmd * 2.0 + 8.0);
+    a.cut_top(10.0);
+    [top, o, l, b, a]
+}
+/// Where the sea and the sun should stand.
+pub fn tides(st: &State, ctx: Ctx) -> [f32; 2] {
+    [if st.sound.muted { 0.0 } else { st.sound.volume }, brightness(st, ctx).map_or(0.0, |s| s.level)].map(|v| v.clamp(0.0, 1.0))
+}
+/// The top of a wave from side to side, and all that is under it.
+fn water(r: Rect, y: f32, high: f32, phase: f32) -> String {
+    let mut d = format!("M{:.1},{:.1}", r.x, r.bottom() + 1.0);
+    let steps = (r.w / 5.0).ceil();
+    for i in 0..=steps as i32 {
+        let t = i as f32 / steps;
+        d += &format!(" L{:.2},{:.2}", r.x + r.w * t, y + (t * 6.0 + phase).sin() * high);
+    }
+    d + &format!(" L{:.1},{:.1} Z", r.right(), r.bottom() + 1.0)
+}
+const TILE: f32 = 10.0;
+/// The number, large, and what it is.
+fn figure(ui: &Ui, r: Rect, number: &str, name: &str, col: Color) {
+    ui.text(number, rect(r.x + 14.0, r.y + 8.0, r.w - 28.0, 50.0), 42.0, 400, col);
+    ui.text(name, rect(r.x + 15.0, r.y + 56.0, r.w - 30.0, 18.0), 12.0, 400, col);
+}
+fn tall(ui: &mut Ui, r: Rect, label: &str, value: f32, slide: Slide) {
+    let s = ui.spot(r, label, TILE, Act::Slide(slide));
+    s.role = Role::Slider;
+    (s.glow, s.value, s.tall) = (None, value, true);
+}
+/// The volume is a sea that rises.
+fn sea(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let set = tides(st, ui.ctx);
+    let look = st.tide.unwrap_or(crate::tide::Look { level: set, ..Default::default() });
+    let v = look.level[0];
+    // Without a sound the sea is gone, waves and all.
+    let high = (3.5 + 6.0 * look.push[0]) * (v * 12.0).min(1.0);
+    // All the way up it fills the picture, waves and all.
+    let y = r.bottom() + 4.0 - (r.h + 20.0) * v;
+    let front = water(r, y + 6.0 * (v * 12.0).min(1.0), high, look.phase);
+    let number = if st.sound.muted { due("Muto", "Muted").to_string() } else { format!("{:.0}", st.sound.volume * 100.0) };
+    let name = "Volume";
+    ui.p.fill(r, TILE, c.track);
+    ui.p.inside(r, TILE, || {
+        ui.p.vector(&water(r, y, high, look.phase * 0.8 + 2.2), (0.0, 0.0), None, AZZURRO);
+        figure(ui, r, &number, name, c.text);
+        ui.p.vector(&front, (0.0, 0.0), None, BLU);
+        // What the water has reached is read in white, to the line of the wave.
+        ui.p.inside_path(r, &front, || figure(ui, r, &number, name, WHITE));
+    });
+    tall(ui, r, "Volume", set[0], Slide::Volume);
+    let m = rect(r.right() - 42.0, r.bottom() - 42.0, 34.0, 34.0);
+    ui.p.fill(m, 8.0, if c.dark { INCHIOSTRO.alpha(0.55) } else { WHITE.alpha(0.88) });
+    ui.p.icon(volume_glyph(st), m, 16.0, if c.dark { WHITE } else { INCHIOSTRO });
+    ui.spot(m, due("Silenzia", "Mute"), 8.0, Act::Mute).role = Role::Toggle(st.sound.muted);
+}
+/// The brightness is a sun that rises, and with it comes the day.
+fn sun(ui: &mut Ui, r: Rect, level: f32, monitor: isize) {
+    let look = ui.st.tide.unwrap_or(crate::tide::Look { level: [0.0, level], ..Default::default() });
+    let v = look.level[1];
+    let sea = r.bottom() - 26.0;
+    let y = sea - (sea - r.y - 36.0) * v;
+    ui.p.fill_slant(r, TILE, NOTTE.0.mix(CELESTE.mix(BLU, 0.35), v), NOTTE.1.mix(CELESTE, v));
+    ui.p.inside(r, TILE, || {
+        ui.p.circle(r.right() - 38.0, y, 22.0, ARANCIO);
+        let high = 3.5 + 5.0 * look.push[1];
+        ui.p.vector(&water(r, sea, high, look.phase * 0.8 + 2.2), (0.0, 0.0), None, AZZURRO);
+        ui.p.vector(&water(r, sea + 9.0, high, look.phase), (0.0, 0.0), None, BLU);
+    });
+    figure(ui, r, &format!("{:.0}", level * 100.0), due("Luce", "Light"), WHITE);
+    tall(ui, r, due("Luminosità", "Brightness"), level, Slide::Brightness(monitor));
+}
+/// Where the sound comes out, two in a row; of a wireless one also how much charge it has.
+fn all_outputs(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let list = &st.sound.devices;
+    if list.is_empty() {
+        return ui.text(due("Nessuna uscita", "No output"), r, 12.0, 400, c.dim);
+    }
+    let rows = list.len().div_ceil(2);
+    let h = (r.h - 7.0 * (rows - 1) as f32) / rows as f32;
+    for (i, d) in list.iter().enumerate() {
+        let line = rect(r.x, r.y + (i / 2) as f32 * (h + 7.0), r.w, h);
+        // The last one of an odd number has the line for itself.
+        let b = if i + 1 == list.len() && i % 2 == 0 { line } else { line.columns(2, 10.0)[i % 2] };
+        let on = d.id == st.sound.device;
+        lamp(ui, b, 8.0, on);
+        let (ink, dim) = if on { (c.on_fire, c.on_fire.alpha(0.85)) } else { (c.text, c.dim) };
+        let mut t = b.inset(12.0, 0.0);
+        ui.p.icon(if d.headphones { '\u{E7F6}' } else { g::SPEAKER }, t.cut_left(18.0), 17.0, ink);
+        t.cut_left(10.0);
+        let name = plain_name(&d.name);
+        let charge = st.net.devices.iter().find(|x| x.connected && !x.name.is_empty() && d.name.contains(&x.name)).and_then(|x| x.battery).filter(|_| h >= 44.0);
+        match charge {
+            Some(p) => {
+                ui.text(name, rect(t.x, b.cy() - 17.0, t.w, 18.0), 12.0, 400, ink);
+                ui.text(&format!("{p}%"), rect(t.x, b.cy() + 1.0, t.w, 15.0), 11.0, 400, dim);
+            }
+            None => ui.text(name, t, 12.0, 400, ink),
+        }
+        ui.spot(b, name, 8.0, Act::Output(d.id.clone())).role = Role::Radio(on);
+    }
+}
 
 /// The ground of a closed card. That of an opened one grows with it, see `Hinge`.
 fn ground(ui: &mut Ui, r: Rect, card: Card) {
@@ -765,6 +895,12 @@ fn wifi_list(ui: &mut Ui, mut a: Rect) {
     }
     pill(ui, foot, due("Altre impostazioni di rete", "Network settings"), false, Act::Url("ms-settings:network-wifi".into()));
     a.cut_bottom(8.0);
+    if on && !st.net.blocked {
+        // However high it grows, two networks stay above it.
+        let h = st.speed.height.max(speed::REST).min((a.h - ROW * 2.0 - 8.0).max(speed::REST));
+        speed::draw(ui, a.cut_bottom(h));
+        a.cut_bottom(8.0);
+    }
     if !on {
         ui.empty(a, g::WIFI[0], tr("Wi-Fi is off"), "");
     } else if st.net.blocked {
@@ -787,7 +923,7 @@ fn blue_list(ui: &mut Ui, mut a: Rect) {
     } else if st.net.devices.is_empty() {
         ui.empty(a, g::BLUETOOTH, due("Nessun dispositivo abbinato", "No paired devices"), "");
     } else {
-        ui.out.body = Some((a, st.net.devices.len() as f32 * ROW));
+        ui.out.body = Some((a, devices::height(&st.net)));
     }
 }
 const ROW: f32 = 42.0;
@@ -808,7 +944,7 @@ fn levels(ui: &mut Ui, r: Rect, l: &Look) {
     let mut y = r.y + 14.0 + air;
     volume(ui, rect(r.x, y, r.w, 26.0));
     y += 38.0 + air;
-    seen(ui, a, |ui| outputs(ui, &mut rect(r.x + INDENT, y - 3.0, r.w - INDENT - 14.0, 24.0), false));
+    seen(ui, a, |ui| outputs(ui, rect(r.x + INDENT, y - 3.0, r.w - INDENT - 14.0, 24.0)));
     y += a * (36.0 + air) - 2.0;
     if st.sound.sessions.is_empty() {
         seen(ui, rows.min(1.0), |ui| ui.text(nobody_plays(), rect(r.x + 16.0, y, r.w - 32.0, THIN), 11.0, 400, c.dim));
@@ -820,7 +956,7 @@ fn levels(ui: &mut Ui, r: Rect, l: &Look) {
     light(ui, rect(r.x, y, r.w, 26.0));
     y += 40.0 + air;
     seen(ui, b, |ui| commands(ui, rect(r.x + 14.0, y, r.w - 28.0, 76.0)));
-    seen(ui, d, |ui| theme(ui, rect(r.x + 14.0, y + 84.0, r.w - 28.0, 34.0)));
+    seen(ui, d, |ui| theme(ui, rect(r.x + 14.0, y + 84.0, r.w - 28.0, 34.0), false));
 }
 fn volume(ui: &mut Ui, line: Rect) {
     let (st, c) = (ui.st, ui.c);
@@ -844,30 +980,23 @@ fn level(ui: &mut Ui, line: Rect, value: f32, number: f32, label: &str, slide: S
     ui.right(&format!("{number}"), rect(line.right() - 44.0, line.y, 28.0, line.h), 12.0, 400, ui.c.text);
 }
 /// Where the sound comes out. Small words: it is chosen now and then, the slider is what one is here for.
-fn outputs(ui: &mut Ui, a: &mut Rect, all: bool) {
+fn outputs(ui: &mut Ui, row: Rect) {
     let (st, c) = (ui.st, ui.c);
     let mut list: Vec<_> = st.sound.devices.iter().collect();
     let on = |d: &smooth_platform::audio::Device| d.id == st.sound.device;
-    let mut row = a.cut_top(24.0);
     if list.is_empty() {
         return ui.text(due("Nessuna uscita", "No output"), row, 11.0, 400, c.dim);
     }
-    if !all {
-        // One line, and the one in use is always on it.
-        if let Some(i) = list.iter().position(|d| on(d)).filter(|i| *i > 2) {
-            list.swap(2, i);
-        }
-        list.truncate(3);
+    // One line, and the one in use is always on it.
+    if let Some(i) = list.iter().position(|d| on(d)).filter(|i| *i > 2) {
+        list.swap(2, i);
     }
-    let most = if all { 170.0 } else { (row.w - 6.0 * (list.len() - 1) as f32) / list.len() as f32 };
+    list.truncate(3);
+    let most = (row.w - 6.0 * (list.len() - 1) as f32) / list.len() as f32;
     let mut x = row.x;
     for d in list {
         let name = plain_name(&d.name);
         let w = (ui.p.measure(name, 11.0, 400) + 22.0).min(most);
-        if x + w > row.right() + 0.5 && x > row.x {
-            a.cut_top(6.0);
-            (row, x) = (a.cut_top(24.0), a.x);
-        }
         let r = rect(x, row.y, w, 24.0);
         choice(ui, r, name, on(d), Act::Output(d.id.clone()));
         x += w + 6.0;
@@ -900,6 +1029,10 @@ fn app_volume(ui: &mut Ui, mut r: Rect, s: &smooth_platform::audio::Session) {
     ui.text(&name, r.cut_left(88.0), 11.0, 400, if s.muted { c.faint } else { c.text });
     r.cut_left(8.0);
     let h = side - 2.0;
+    if r.h >= APP {
+        ui.right(&format!("{:.0}", s.volume * 100.0), r.cut_right(26.0), 12.0, 400, if s.muted { c.faint } else { c.text });
+        r.cut_right(6.0);
+    }
     knob(ui, rect(r.x, r.cy() - h / 2.0, r.w, h), if s.muted { 0.0 } else { s.volume }, &name, Slide::App(s.exe.clone()));
 }
 
@@ -908,18 +1041,28 @@ fn commands(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     // Signs without words; the name comes when the pointer rests on one. Three kinds that look
     // different, because they do different things: switches, ways into Windows, the theme. All
-    // buttons are of one size.
+    // buttons are of one size. On the page there is room for their names, short ones.
+    let h = (a.h - 8.0) / 2.0;
+    let face = |ui: &Ui, r: Rect, gl: char, short: &str, on: bool| {
+        let ink = if on { c.on_fire } else { c.text };
+        if h < 50.0 {
+            lamp(ui, r, 11.0, on);
+            return ui.p.icon(gl, r, 16.0, ink);
+        }
+        lamp(ui, r, 8.0, on);
+        ui.p.icon(gl, rect(r.x, r.cy() - 20.0, r.w, 20.0), 17.0, ink);
+        ui.center(short, rect(r.x + 2.0, r.cy() + 3.0, r.w - 4.0, 16.0), 10.5, 400, ink);
+    };
     let switches = [
-        ('\u{E709}', due("Modalità aereo", "Airplane mode"), Switch::Airplane),
-        ('\u{F08C}', due("Luce calda", "Night light"), Switch::NightLight),
-        ('\u{E755}', due("Blocco rotazione", "Rotation lock"), Switch::RotationLock),
-        ('\u{E704}', "Hotspot", Switch::Hotspot),
+        ('\u{E709}', due("Modalità aereo", "Airplane mode"), due("Aereo", "Airplane"), Switch::Airplane),
+        ('\u{F08C}', due("Luce calda", "Night light"), due("Luce calda", "Night light"), Switch::NightLight),
+        ('\u{E755}', due("Blocco rotazione", "Rotation lock"), due("Rotazione", "Rotation"), Switch::RotationLock),
+        ('\u{E704}', "Hotspot", "Hotspot", Switch::Hotspot),
     ];
-    for (r, (gl, name, w)) in a.cut_top(34.0).columns(4, 8.0).into_iter().zip(switches) {
+    for (r, (gl, name, short, w)) in a.cut_top(h).columns(4, 8.0).into_iter().zip(switches) {
         let on = st.switches.get(w);
-        lamp(ui, r, 11.0, on);
-        ui.p.icon(gl, r, 16.0, if on { c.on_fire } else { c.text });
-        let s = ui.spot(r, name, 11.0, Act::Switch(w, !on));
+        face(ui, r, gl, short, on);
+        let s = ui.spot(r, name, if h < 50.0 { 11.0 } else { 8.0 }, Act::Switch(w, !on));
         s.role = Role::Toggle(on);
         s.tip = Some(name.into());
     }
@@ -930,15 +1073,14 @@ fn commands(ui: &mut Ui, mut a: Rect) {
         ('\u{E72D}', due("Condividi", "Share"), "ms-settings:crossdevice"),
         ('\u{E776}', due("Accessibilità", "Accessibility"), "ms-settings:easeofaccess"),
     ];
-    for (r, (gl, name, url)) in a.cut_top(34.0).columns(4, 8.0).into_iter().zip(doors) {
-        lamp(ui, r, 11.0, false);
-        ui.p.icon(gl, r, 16.0, c.text);
-        ui.spot(r, name, 11.0, Act::Url(url.into())).tip = Some(name.into());
+    for (r, (gl, name, url)) in a.cut_top(h).columns(4, 8.0).into_iter().zip(doors) {
+        face(ui, r, gl, name, false);
+        ui.spot(r, name, if h < 50.0 { 11.0 } else { 8.0 }, Act::Url(url.into())).tip = Some(name.into());
     }
 }
 /// Light or dark: a groove with a sun and a moon, and the one that is on lies on top. Orange and
 /// blue like day and night, so it is not taken for one more switch.
-fn theme(ui: &mut Ui, r: Rect) {
+fn theme(ui: &mut Ui, r: Rect, words: bool) {
     let c = ui.c;
     ui.p.fill(r, 11.0, c.well);
     let sides = [
@@ -950,7 +1092,16 @@ fn theme(ui: &mut Ui, r: Rect) {
         if on {
             ui.p.fill(r, 8.0, c.raised);
         }
-        ui.p.icon(gl, r, 16.0, if on { col } else { c.dim });
+        if words {
+            let word = if light { due("Chiaro", "Light") } else { due("Scuro", "Dark") };
+            let w = ui.p.measure(word, 12.0, 400) + 1.0;
+            let mut l = r.center(w + 24.0, r.h);
+            ui.p.icon(gl, l.cut_left(16.0), 15.0, if on { col } else { c.dim });
+            l.cut_left(8.0);
+            ui.text(word, l, 12.0, 400, if on { c.text } else { c.dim });
+        } else {
+            ui.p.icon(gl, r, 16.0, if on { col } else { c.dim });
+        }
         let s = ui.spot(r, name, 8.0, Act::Theme(light));
         s.role = Role::Radio(on);
         s.tip = Some(name.into());
@@ -1054,9 +1205,13 @@ fn memory(ui: &mut Ui, mut a: Rect) {
         ui.right(&battery_left(b), top, 11.0, 400, c.dim);
     }
     let foot = a.cut_bottom(34.0);
+    a.cut_bottom(8.0);
+    // The minute and the disks take what they need, the programs what is left.
+    let below = a.cut_bottom(power::height(st).min(a.h - APP * 2.0));
     for p in st.top.iter().take((a.h / APP) as usize) {
         hungry(ui, a.cut_top(APP), p);
     }
+    power::draw(ui, rect(below.x, a.y + 6.0, below.w, below.bottom() - a.y - 6.0));
     choose_mode(ui, foot);
 }
 fn choose_mode(ui: &mut Ui, mut a: Rect) {
@@ -1230,19 +1385,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 }
             }
         }
-        Quick::Bluetooth => {
-            for d in &st.net.devices {
-                let mut r = a.cut_top(ROW).inset(12.0, 0.0);
-                ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
-                r.cut_left(12.0);
-                let how = if d.connected { due("Collegato", "Connected") } else { due("Abbinato", "Paired") };
-                let how = d.battery.map_or(how.to_string(), |b| format!("{how}, {b}%"));
-                let wide = ui.p.measure(&how, 11.0, 400) + 2.0;
-                ui.right(&how, r.cut_right(wide), 11.0, 400, c.dim);
-                r.cut_right(8.0);
-                ui.text(&d.name, r, 12.0, 400, c.text);
-            }
-        }
+        Quick::Bluetooth => devices::list(ui, a),
         Quick::Sound => {
             if st.sound.sessions.is_empty() {
                 ui.text(nobody_plays(), a.cut_top(30.0).inset(6.0, 0.0), 11.0, 400, c.dim);
@@ -1280,6 +1423,18 @@ mod tests {
     const SCREENS: [f32; 13] = [640.0, 672.0, 720.0, 768.0, 864.0, 900.0, 1067.0, 1080.0, 1152.0, 1440.0, 1600.0, 1920.0, 2160.0];
     const FILLS: [[usize; 5]; 4] = [[2, 2, 1, 6, 0], [2, 2, 1, 6, 1], [4, 3, 3, 6, 3], [10, 8, 5, 6, 12]];
 
+    /// Nothing of the page of the volume lies on something else, and nothing stays empty.
+    #[test]
+    fn the_page_of_the_volume_fills_every_screen() {
+        for screen in SCREENS {
+            let a = rect(0.0, 0.0, 330.0, room(&state(FILLS[0]), on(screen)) + AIR * 4.0 - 28.0);
+            for (outputs, apps) in [(0, 0), (1, 1), (2, 3), (3, 4), (6, 12)] {
+                let p = sound_page(a, outputs, apps);
+                assert!(p[0].h >= 120.0 && p[2].h >= APP && (p[4].h - 36.0).abs() < 0.1, "{screen} {outputs} {apps} {p:?}");
+                assert!(p.windows(2).all(|w| w[0].bottom() < w[1].y) && (p[4].bottom() - a.bottom()).abs() < 0.1, "{screen} {p:?}");
+            }
+        }
+    }
     /// Every screen, every mix of sizes, with little and with much to show.
     #[test]
     fn the_cards_always_fill_the_screen_and_what_they_show_fits() {
@@ -1398,13 +1553,6 @@ mod tests {
         bar.resize(Card::Music, Span::Large);
         bar.resize(Card::Levels, Span::Large);
         assert_eq!(spans(&bar, 612.0, caps), [Span::Medium, Span::Medium, Span::Large, Span::Medium, Span::Medium]);
-    }
-    /// The light with its commands is whole on the lowest screen, with room for some apps over it.
-    #[test]
-    fn the_opened_volume_has_room_for_the_light() {
-        let card = size(&state(FILLS[0]), on(640.0)).1 - PAD * 2.0;
-        // Two lines of outputs.
-        assert!(card - 8.0 - 50.0 - 54.0 - 32.0 - LIGHT >= APP * 3.0);
     }
     #[test]
     fn the_maker_of_a_sound_card_is_no_name() {

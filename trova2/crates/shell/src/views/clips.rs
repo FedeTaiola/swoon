@@ -307,6 +307,9 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
             Some(b) => framed(ui, &b, a),
             None => ui.p.icon(g::PICTURE, a, 34.0, c.faint),
         }
+        if let StashKind::Image(path) = &i.kind {
+            copy_text(ui, a, path);
+        }
         return;
     }
     match &i.kind {
@@ -318,9 +321,20 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
             }
             None if i.link().is_some() => {
                 let (t, w) = (t.trim(), a.w - 24.0);
-                let h = ui.p.height(t, 12.5, 400, w).min(120.0);
-                let mut a = a.center(w, 72.0 + 16.0 + 24.0 + 4.0 + h);
-                tile(ui, i, a.cut_top(72.0).center(72.0, 72.0), 20.0);
+                let code = smooth_core::qr::code(t);
+                let h = ui.p.height(t, 12.5, 400, w).min(if code.is_some() { 36.0 } else { 120.0 });
+                // As large as there is room for.
+                let mark = if code.is_some() { (a.h - 16.0 - 24.0 - 4.0 - h - 20.0).clamp(72.0, 220.0) } else { 72.0 };
+                let below = if code.is_some() { 20.0 } else { 0.0 };
+                let mut a = a.center(w, mark + 16.0 + 24.0 + 4.0 + h + below);
+                let at = a.cut_top(mark).center(mark, mark);
+                match code {
+                    Some(q) => {
+                        squares(ui, &q, at);
+                        ui.center(crate::views::trova::due("Inquadralo per aprirlo sul telefono", "Point your phone at it to open it"), a.cut_top(20.0), 11.0, 400, c.dim);
+                    }
+                    None => tile(ui, i, at, 20.0),
+                }
                 a.cut_top(16.0);
                 let site = title(i);
                 ui.center(site.split(['/', '?', '#']).next().unwrap_or(&site), a.cut_top(24.0), 17.0, 600, c.text);
@@ -355,6 +369,34 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
             }
         }
         _ => tile(ui, i, a.center(96.0, 96.0), 22.0),
+    }
+}
+/// «Copia testo» in the corner of a picture, only once words have been found in it.
+fn copy_text(ui: &mut Ui, a: Rect, path: &str) {
+    let st = ui.st;
+    st.to_read.borrow_mut().insert(path.to_string());
+    let Some(text) = st.texts.get(path).filter(|t| !t.is_empty()) else { return };
+    let label = crate::views::trova::due("Copia testo", "Copy text");
+    let r = rect(a.right() - 100.0, a.bottom() - 32.0, 94.0, 26.0);
+    ui.p.fill(r, 8.0, ui.c.solid);
+    crate::views::trova::pill(ui, r, label, false, Act::Copy(text.clone()));
+}
+/// The code of a link, for the camera of a phone.
+fn squares(ui: &Ui, q: &smooth_core::qr::Code, a: Rect) {
+    use smooth_core::color::Color;
+    // With the empty edge that belongs to it.
+    let k = a.w / (q.size + 8) as f32;
+    ui.p.fill(a, 8.0, Color::WHITE);
+    for y in 0..q.size {
+        let mut x = 0;
+        while x < q.size {
+            let run = (x..q.size).take_while(|x| q.dark(*x, y)).count();
+            if run > 0 {
+                // A little too large, so that no light comes through between two of them.
+                ui.p.fill(rect(a.x + (x + 4) as f32 * k, a.y + (y + 4) as f32 * k, run as f32 * k + 0.2, k + 0.2), 0.0, Color::BLACK);
+            }
+            x += run + 1;
+        }
     }
 }
 /// A picture as large as fits, but a small one is not blown up much.
@@ -398,6 +440,7 @@ pub fn shot(ui: &mut Ui) {
     s.take = Some(i.id);
     // Light over it would only dull the picture.
     s.glow = None;
+    copy_text(ui, a, p);
     let keep = if i.pinned { (g::UNPIN, tr("Unpin")) } else { (g::PIN, tr("Keep")) };
     for (glyph, label, act) in [
         (g::DELETE, tr("Delete"), Act::StashDelete(i.id)),

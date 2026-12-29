@@ -56,6 +56,10 @@ pub enum Tick {
     Land,
     /// What is being dragged hangs straight again.
     Level,
+    /// The next step of what opens by a spring.
+    Frame,
+    /// The wave of the letters and what it chose are done with.
+    Az,
     Reveal,
     /// Is the window on the pointer still wanted there?
     Haul,
@@ -66,12 +70,16 @@ pub enum Tick {
     Files,
     Towns,
     Rescan,
+    /// The next line of a song is sung.
+    Words,
     Weather,
     Calendars,
     /// All notifications go now.
     Clear,
     Github,
     Limits,
+    /// Something moves on the first page of the companion.
+    Comp,
     Agents,
     /// Is there a new version?
     Update,
@@ -109,6 +117,7 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
+    pub comp: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -208,7 +217,7 @@ pub struct App {
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
-    visible: bool,
+    pub visible: bool,
     /// The player whose sound moves the bars.
     listening: Option<String>,
     used: (String, i64),
@@ -219,6 +228,9 @@ pub struct App {
     pub tray_click: Option<(usize, Instant)>,
     /// The cards of the left panel while their sizes change.
     pub deck: Option<crate::input::Deck>,
+    pub speed: Option<crate::speed::Run>,
+    pub glide: Option<crate::words::Glide>,
+    pub tide: Option<crate::tide::Run>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
@@ -279,6 +291,7 @@ impl App {
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
+        st.comp.mem = store::load(&file("companion.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -294,6 +307,9 @@ impl App {
             loader: Loader::new(&link),
         };
         os::switches::watch_saver(link.post(Msg::Saver));
+        if st.cfg.alerts.downloads {
+            os::downloads::watch(link.post(Msg::Downloaded));
+        }
         os::probe::start(link.post(Msg::Reach));
         let mut a = App {
             gfx,
@@ -341,6 +357,9 @@ impl App {
             failed: 0,
             tray_click: None,
             deck: None,
+            speed: None,
+            glide: None,
+            tide: None,
             starting: vec![],
             switch_all: vec![],
             pasting: None,
@@ -470,6 +489,8 @@ impl App {
     }
 
     fn refresh(&mut self, dirty: u32) {
+        self.comp_guarda();
+        self.tide();
         if let Some(t) = crate::views::assist::told(&self.st).filter(|t| self.st.told.iter().all(|o| o.id != t.id)) {
             self.st.told.insert(0, t);
             self.st.told.truncate(3);
@@ -490,6 +511,14 @@ impl App {
             }
         }
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
+        let to_read: Vec<String> = self.st.to_read.borrow_mut().drain().collect();
+        for path in to_read {
+            // Once for each: the empty entry says it is on its way.
+            if !self.st.texts.contains_key(&path) {
+                self.st.texts.insert(path.clone(), String::new());
+                jobs::read(&self.link, path);
+            }
+        }
         self.take_off();
         if std::mem::take(&mut self.reveal) {
             if let Some((n, slot)) = self.front() {
@@ -542,7 +571,7 @@ impl App {
         // Banners of Windows only where the pill cannot speak, or the Snipping Tool is telling about what is in it already.
         let speaks = self.st.cfg.alerts.in_pill && self.to.notes.is_some() && !self.st.notes_denied && self.visible && self.covered.is_empty();
         let shot = self.st.cfg.alerts.shots && self.shots.recent(Instant::now());
-        wins::BANNERS.store((speaks || shot) && !self.game && !self.run.trial, Relaxed);
+        wins::BANNERS.store((speaks || shot || self.st.comp.ciak.is_some()) && !self.game && !self.run.trial, Relaxed);
         // The second hand: a running timer, or a song that is being looked at.
         let home = quick || self.panel() == Some(&What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -588,6 +617,7 @@ impl App {
                 self.power();
                 self.screen_time();
                 self.look_at_disk();
+                self.comp_minuto();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
@@ -595,7 +625,7 @@ impl App {
                     self.timer_done();
                 }
                 self.st.now = util::local_now();
-                self.dirty |= topic::SECOND | if self.st.timer.is_some() { topic::TIMER } else { 0 } | if matches!(self.panel(), Some(What::Home | What::Quick(_))) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::SECOND | if self.st.timer.is_some() || self.st.comp.ciak.is_some() { topic::TIMER } else { 0 } | if matches!(self.panel(), Some(What::Home | What::Quick(_))) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -605,7 +635,8 @@ impl App {
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
-                    disks: widget == Some(Island::Disk) || disk_bar,
+                    disks: widget == Some(Island::Disk) || disk_bar || self.panel() == Some(&What::Quick(Quick::Power)),
+                    drives: self.panel() == Some(&What::Quick(Quick::Power)),
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
                     top: match widget {
                         Some(Island::Memory) => Some(true),
@@ -632,6 +663,16 @@ impl App {
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
             Tick::Level => self.level(),
+            Tick::Az => self.az_done(),
+            Tick::Frame => {
+                let now = Instant::now();
+                if self.st.unfold.moving(now) {
+                    self.after(Tick::Frame, 12);
+                } else {
+                    self.st.unfold.tidy(now);
+                }
+                self.dirty |= topic::VIEW;
+            }
             Tick::Windows => {
                 self.windows();
                 self.look_around();
@@ -663,6 +704,7 @@ impl App {
                 }
             }
             Tick::Hop => self.hop(),
+            Tick::Comp => self.comp_tick(),
             Tick::Switcher => self.open_switcher(),
             Tick::Apps => {
                 self.apps_at = None;
@@ -684,6 +726,10 @@ impl App {
                 if q.chars().count() >= 2 {
                     jobs::towns(&self.link, &q);
                 }
+            }
+            Tick::Words => {
+                self.words();
+                self.dirty |= topic::VIEW;
             }
             Tick::Rescan => {
                 let cmd = match self.panel() {
@@ -852,6 +898,7 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                self.comp_schermo(on);
                 keys::renew();
                 self.dirty |= topic::CLOCK;
             }
@@ -878,6 +925,7 @@ impl App {
             }
             Ev::Ending => {
                 self.screen_time();
+                self.lascia_scena();
                 self.save();
             }
             Ev::Call(Call::Quit) => self.quit(),
@@ -1020,11 +1068,26 @@ impl App {
                 }
                 st.track = t;
                 self.dirty |= topic::MEDIA;
+                self.words();
                 if other && matches!(self.panel(), Some(What::Quick(_))) {
                     self.songs();
                 }
             }
-            Msg::Frame => self.frame(),
+            Msg::Frame => {
+                self.frame();
+                self.speed_frame();
+                self.words_frame();
+                self.tide_frame();
+            }
+            Msg::Speed(r) => self.speed_read(r),
+            Msg::Read(path, text) => {
+                if !text.is_empty() {
+                    st.texts.insert(path, text);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::Downloaded(d) => self.downloaded(d),
+            Msg::Words(song, lines) => self.words_came(song, lines),
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
                 let Some(v) = active_levels(self.listening.is_some(), playing, v) else { return };
@@ -1036,7 +1099,7 @@ impl App {
             }
             Msg::Sound(s) => {
                 // While a slider is being dragged it knows better.
-                let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
+                let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..) | crate::input::Grab::Rise(Slide::Volume, ..));
                 if !mine && st.sound != s {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
                     if !s.sessions.is_empty() {
@@ -1057,6 +1120,7 @@ impl App {
                     }
                     st.net = n;
                     self.dirty |= topic::NET;
+                    self.comp_rete();
                 }
             }
             Msg::Reach(r) => {
@@ -1064,7 +1128,7 @@ impl App {
                 self.dirty |= topic::NET;
             }
             Msg::Screens(v) => {
-                if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
+                if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..) | crate::input::Grab::Rise(Slide::Brightness(_), ..)) {
                     st.screens = v;
                     self.dirty |= topic::SOUND;
                 }
@@ -1075,9 +1139,16 @@ impl App {
                     self.dirty |= topic::POWER;
                 }
             }
+            Msg::Comp(n) => self.comp_msg(n),
             Msg::InUse(v) => {
+                // Somebody who is in a call does not record.
+                let films = |v: &[String]| v.iter().any(|p| !crate::compagno::chiama(p));
+                let camera = (films(&v.camera), films(&st.in_use.camera));
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;
+                if camera.0 != camera.1 {
+                    self.comp_camera(camera.0);
+                }
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
@@ -1136,7 +1207,24 @@ impl App {
                     self.after(Tick::Cover, 300);
                 }
             }
+            Msg::Drives(v) => {
+                // One that is gone takes its word with it.
+                st.ejected.retain(|(n, _)| v.iter().any(|d| d.number == *n));
+                if st.drives != v {
+                    st.drives = v;
+                    self.dirty |= topic::STATS;
+                }
+            }
+            Msg::Ejected(number, done) => {
+                st.ejected.retain(|(n, _)| *n != number);
+                st.ejected.push((number, Some(done)));
+                self.dirty |= topic::STATS;
+            }
             Msg::Stats(s, top) => {
+                if self.panel() == Some(&What::Quick(Quick::Power)) {
+                    crate::views::power::keep(&mut self.st.minute, std::time::Instant::now(), s.cpu, s.mem_used as f32 / s.mem_total.max(1) as f32);
+                }
+                let st = &mut self.st;
                 st.cpu.push_back(s.cpu);
                 st.traffic.push_back((s.down as f32, s.up as f32));
                 while st.cpu.len() > 60 {
@@ -1243,6 +1331,11 @@ impl App {
                 st.asking_claude = false;
                 st.claude = u.or(st.claude.take());
                 self.dirty |= topic::LIMITS;
+                self.comp_uso();
+            }
+            Msg::Saved(ok) => {
+                st.saved = Some(ok);
+                self.dirty |= topic::VIEW;
             }
             Msg::Weather(w) => match w {
                 Some(w) => {
@@ -1622,6 +1715,7 @@ impl App {
         }
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        self.comp_finestre();
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
@@ -1770,6 +1864,9 @@ impl App {
             self.st.battery = b;
             self.dirty |= topic::POWER;
         }
+        if before.is_some_and(|b| !b.plugged) && b.is_some_and(|b| b.plugged) {
+            self.comp_presa();
+        }
         power_source_changed(before, b)
     }
     fn refresh_power(&mut self) {
@@ -1792,7 +1889,8 @@ impl App {
         self.st.streak = streak(self.st.streak, secs, util::idle_seconds() as i64);
         if self.visible && (1..=300).contains(&secs) && util::idle_seconds() < 180 && !self.used.0.is_empty() {
             let id = self.used.0.clone();
-            self.st.screen.add(self.st.today(), &id, secs);
+            let hour = (util::local_now().rem_euclid(86_400) / 3600) as u8;
+            self.st.screen.add_at(self.st.today(), hour, &id, secs);
             self.unsaved.screen = true;
             self.after(Tick::Save, 60_000);
             self.dirty |= topic::SCREEN;
@@ -1922,6 +2020,9 @@ impl App {
         if matches!(what, What::Quick(_)) && !matches!(self.panel(), Some(What::Quick(_))) {
             self.st.fill = crate::views::quick::fill(&self.st);
         }
+        if fresh && self.panel() == Some(&What::Assist(Assist::Rest)) {
+            self.comp_chiude();
+        }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
@@ -1976,6 +2077,7 @@ impl App {
                 self.st.drafts.insert(Field::Tube, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 (self.st.finder, self.st.all_apps, self.st.now) = (Default::default(), false, util::local_now());
+                (self.st.az, self.st.unfold) = Default::default();
                 let front = wins::foreground();
                 self.st.dialog = if os::dialog::is(front) { front } else { 0 };
                 jobs::start_page(&self.link);
@@ -1999,6 +2101,8 @@ impl App {
                     Assist::Rest => {
                         self.st.now = util::local_now();
                         self.screen_time();
+                        self.st.drafts.remove(&Field::Chiedi);
+                        self.comp_apre();
                         jobs::recent(&self.link);
                     }
                     Assist::Note => self.st.reading = self.st.toast.as_ref().map(|t| t.note.clone()),
@@ -2007,7 +2111,7 @@ impl App {
                         self.set(|c| c.alerts.disk_seen = Some(day));
                     }
                     Assist::Screen => {
-                        self.st.screen_day = 0;
+                        (self.st.screen_day, self.st.hour, self.st.week_view, self.st.saved) = (0, None, false, None);
                         self.screen_time();
                     }
                     _ => {}
@@ -2017,6 +2121,9 @@ impl App {
             What::Home => {
                 self.st.now = util::local_now();
                 (self.st.day, self.st.picked) = (self.st.today(), None);
+                self.st.unfold.clear();
+                self.st.sky_day = 0;
+                self.st.az = Default::default();
                 // Nothing older than this is shown for long.
                 let old = |t: Option<Instant>, min: u64| t.is_none_or(|t| t.elapsed() > Duration::from_secs(min * 60));
                 if old(self.asked.0, 15) {
@@ -2034,6 +2141,7 @@ impl App {
                 let link = self.link.clone();
                 util::thread("switches", move || link.send(Msg::Switches(os::switches::read(), true)));
                 match q {
+                    Quick::Music => self.after(Tick::Words, 0),
                     Quick::Wifi | Quick::Bluetooth => {
                         self.forget_password();
                         self.after(Tick::Rescan, 0);
@@ -2077,6 +2185,9 @@ impl App {
         let Some(p) = self.shown.panel.take() else { return };
         if p.what == What::Switcher {
             self.clear_switch();
+        }
+        if p.what == What::Assist(Assist::Rest) {
+            self.comp_chiude();
         }
         self.commit_field();
         self.set_field(None);
@@ -2178,7 +2289,7 @@ impl App {
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
         // A call has buttons that only Windows can offer, so its banner comes back.
-        if n.insists {
+        if n.insists && self.st.comp.ciak.is_none() {
             return wins::return_banner();
         }
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
@@ -2188,6 +2299,9 @@ impl App {
         self.said = (text, Instant::now());
         if again || self.told_by_shot(&n.aumid) {
             return;
+        }
+        if let Some(k) = &mut self.st.comp.ciak {
+            return k.arrivate.push(if n.title.is_empty() { n.app } else { n.title });
         }
         // The agents of T3 Code are told about by `agents`, which knows the thread.
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
@@ -2302,6 +2416,10 @@ impl App {
 
     fn tray(&mut self, e: tray::Event) {
         match e {
+            tray::Event::Progress(all) => {
+                self.st.progress = all;
+                self.dirty |= topic::APPS;
+            }
             tray::Event::Icons(v) => {
                 let mut icons = self.st.icons.borrow_mut();
                 icons.retain(|k, _| !k.starts_with("tray:"));
@@ -2522,6 +2640,12 @@ impl App {
             self.take_over();
             self.look_around();
         }
+        if was.alerts.downloads != now.alerts.downloads {
+            os::downloads::stop();
+            if now.alerts.downloads {
+                os::downloads::watch(self.link.post(Msg::Downloaded));
+            }
+        }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
         }
@@ -2583,6 +2707,9 @@ impl App {
         if u.screen {
             ok &= store::save(&file("screen.json"), &st.screen).is_ok();
         }
+        if u.comp {
+            ok &= store::save(&file("companion.json"), &st.comp.mem).is_ok();
+        }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
             self.unsaved = u;
@@ -2595,8 +2722,10 @@ impl App {
     }
     fn leave(&mut self) {
         self.screen_time();
+        self.lascia_scena();
         self.save();
         audio::stop_listening();
+        audio::stop_hearing();
         keys::stop();
         tray::stop();
         self.screens.clear();

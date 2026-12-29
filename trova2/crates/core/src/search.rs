@@ -88,10 +88,15 @@ pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
     if rest.is_empty() {
         return None;
     }
+    // The Wikipedia of the language Swoon speaks.
+    if matches!(key.to_lowercase().as_str(), "wiki" | "w") {
+        let code = crate::i18n::language_code();
+        let code = code.split('-').next().unwrap_or("en");
+        return Some(("Wikipedia", format!("https://{code}.wikipedia.org/w/index.php?search={}", encode(rest))));
+    }
     let (name, base) = match key.to_lowercase().as_str() {
         "yt" => ("YouTube", "https://www.youtube.com/results?search_query="),
         "gh" => ("GitHub", "https://github.com/search?q="),
-        "wiki" | "w" => ("Wikipedia", "https://en.wikipedia.org/w/index.php?search="),
         "maps" => ("Google Maps", "https://www.google.com/maps/search/"),
         "so" => ("Stack Overflow", "https://stackoverflow.com/search?q="),
         "crates" => ("crates.io", "https://crates.io/search?q="),
@@ -115,8 +120,13 @@ pub fn as_url(q: &str) -> Option<String> {
     }
     let host = q.split(['/', '?', '#']).next()?;
     let (host, port) = host.split_once(':').unwrap_or((host, "443"));
+    // What is on this computer or in this house has no certificate to speak of.
+    let near = host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::Ipv4Addr>().is_ok_and(|a| a.is_loopback() || a.is_private() || a.is_link_local());
+    if near && port.parse::<u16>().is_ok() {
+        return Some(format!("http://{q}"));
+    }
     let tld = host.rsplit('.').next()?.to_ascii_lowercase();
-    let known = ["com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs"];
+    let known = ["it", "fr", "es", "ch", "at", "nl", "com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs"];
     (host.contains('.') && !host.starts_with('.') && !host.contains('@') && port.parse::<u16>().is_ok() && known.contains(&tld.as_str())).then(|| format!("https://{q}"))
 }
 
@@ -125,6 +135,22 @@ mod tests {
     use super::*;
     fn best<'a>(q: &str, names: &[&'a str]) -> Option<&'a str> {
         names.iter().filter_map(|n| score(q, n).map(|s| (s, *n))).max_by_key(|x| x.0).map(|x| x.1)
+    }
+    #[test]
+    fn addresses() {
+        for (q, url) in [
+            ("repubblica.it", "https://repubblica.it"),
+            ("localhost:3000", "http://localhost:3000"),
+            ("localhost", "http://localhost"),
+            ("127.0.0.1/a", "http://127.0.0.1/a"),
+            ("192.168.1.1", "http://192.168.1.1"),
+            ("10.0.0.2:8080/x", "http://10.0.0.2:8080/x"),
+        ] {
+            assert_eq!(as_url(q).as_deref(), Some(url), "{q}");
+        }
+        for no in ["file.txt", "main.rs.bak", "1.2.3", "version 2.0", "foto.jpg", "localhost:abc", "8.8"] {
+            assert_eq!(as_url(no), None, "{no}");
+        }
     }
     #[test]
     fn ranks() {

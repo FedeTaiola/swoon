@@ -293,7 +293,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), due("Per le app chiuse; quelle aperte mostrano le finestre", "For closed apps; open ones show their windows"), cfg.bar.labels, |c| c.bar.labels ^= true);
             l.toggle(due("Comandi della musica nelle anteprime", "Music controls in previews"), due("Passando sull'icona di un'app che suona", "When pointing at the icon of an app that plays"), cfg.home.media, |c| c.home.media ^= true);
-            l.toggle(due("Trascinare sull'assistente", "Dragging onto the assistant"), due("Passandoci sopra con un file si aprono gli appunti", "Holding a file over it opens the clipboard"), cfg.home.stash, |c| c.home.stash ^= true);
+            l.toggle(due("Trascinare sull'assistente", "Dragging onto the assistant"), due("Lasciaci cadere un file: lo alleggerisce, lo trasforma o lo tiene", "Drop a file on it: it is made lighter, turned into another kind or kept"), cfg.home.stash, |c| c.home.stash ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
@@ -339,6 +339,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(due("Eventi in arrivo", "Events about to begin"), due("Da 15 minuti prima", "From 15 minutes before"), cfg.alerts.events, |c| c.alerts.events ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
+            l.toggle(due("File scaricati", "Downloads"), due("A scaricamento finito la pillola lo dice, per aprirlo", "The pill tells when a download is complete, to open it"), cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
             l.section("T3 Code");
             l.pick(
                 tr("Agents"),

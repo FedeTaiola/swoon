@@ -1,12 +1,13 @@
 //! What the companion says when it is opened: the one thing that helps most right now, with its button, and
 //! something it noticed. Plain rules on what is on this computer already; nobody is asked, nothing is sent.
 use super::assist::{ahead, until};
+use super::carta::{Mezzo, Piede};
 use super::saluti::greet;
 use super::trova::due;
 use crate::state::*;
 use smooth_compose::sea::Mood;
 use smooth_core::date::{minutes, Date};
-use smooth_core::i18n::{capital, span, tr, weekday};
+use smooth_core::i18n::{capital, span, weekday};
 
 const HOUR: i64 = 3600;
 /// So long without a break is worth a word.
@@ -18,19 +19,40 @@ const WORK: [&str; 26] = [
     "doc", "docx", "odt", "rtf", "pdf", "txt", "md", "tex", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp", "ipynb", "psd", "ai", "afdesign", "afphoto", "svg", "drp", "prproj", "blend", "dwg", "fig",
 ];
 
+#[derive(Clone)]
 pub struct Idea {
     pub id: String,
     pub title: String,
     pub sub: String,
     /// The title is a number, and that is the news.
     pub number: bool,
+    /// Its button; without a word there is none.
     pub yes: (&'static str, Act),
+    /// The other button, where it is not «not now».
+    pub no: Option<(&'static str, Act)>,
     pub mood: Mood,
+    /// What stands between the words and the buttons, and below those.
+    pub mezzo: Mezzo,
+    pub piede: Piede,
+    /// It is worth a word in the pill, once. With its sign and the reason.
+    pub forte: Option<(char, String)>,
+}
+impl Default for Idea {
+    fn default() -> Idea {
+        Idea { id: String::new(), title: String::new(), sub: String::new(), number: false, yes: ("", Act::None), no: None, mood: Mood::Calm, mezzo: Mezzo::Niente, piede: Piede::Niente, forte: None }
+    }
 }
 
 /// The first that is true and was not put off today.
 pub fn idea(st: &State) -> Option<Idea> {
-    [soon, resume, pause, tomorrow, disk].into_iter().filter_map(|f| f(st)).find(|i| st.cfg.alerts.not_now.get(&i.id) != Some(&st.today()))
+    use crate::compagno::{abitudine, casa, ciak, regia, scena};
+    let put_off = |i: &Idea| st.cfg.alerts.not_now.get(&i.id) == Some(&st.today());
+    let all: [fn(&State) -> Option<Idea>; 12] = [ciak, soon, super::puntini::puntino, casa, regia, scena, resume, abitudine, pause, tomorrow, disk, super::sapevi::consiglio];
+    all.into_iter().filter_map(|f| f(st)).find(|i| !put_off(i))
+}
+/// What the first page is about: what is being talked over with the user comes before any idea.
+pub fn current(st: &State) -> Option<Idea> {
+    st.comp.carta.clone().or_else(|| idea(st))
 }
 fn calendar() -> (&'static str, Act) {
     (due("Apri calendario", "Open calendar"), Act::Open(What::Home))
@@ -43,7 +65,9 @@ fn soon(st: &State) -> Option<Idea> {
     if !place.is_empty() && !place.contains("://") {
         sub += &format!(" · {place}");
     }
-    Some(Idea { id: format!("soon{start}{title}"), title, sub, number: false, yes: calendar(), mood: if left > 0 { Mood::Soon(left) } else { Mood::Calm } })
+    let link = st.events.iter().filter(|e| e.start == start && e.title == title).find_map(|e| e.link.clone());
+    let yes = link.map_or_else(calendar, |l| (due("Entra", "Join"), Act::Url(l)));
+    Some(Idea { id: format!("soon{start}{title}"), title, sub, yes, mood: if left > 0 { Mood::Soon(left) } else { Mood::Calm }, ..Default::default() })
 }
 /// In the morning, before anything was opened: what was open last.
 fn resume(st: &State) -> Option<Idea> {
@@ -60,7 +84,7 @@ fn resume(st: &State) -> Option<Idea> {
         _ => return None,
     };
     let sub = due("{} eri su ", "{} you were on ").replace("{}", &when) + name;
-    Some(Idea { id: "resume".into(), title: greet(st, st.name(), false), sub, number: false, yes: (due("Riprendi", "Resume"), Act::Url(path.clone())), mood: Mood::Calm })
+    Some(Idea { id: "resume".into(), title: greet(st, st.name(), false), sub, yes: (due("Riprendi", "Resume"), Act::Url(path.clone())), ..Default::default() })
 }
 fn pause(st: &State) -> Option<Idea> {
     if st.streak < LONG || st.timer.is_some() {
@@ -72,7 +96,7 @@ fn pause(st: &State) -> Option<Idea> {
         sub: due("di fila al PC. Una pausa?", "in a row at the PC. A break?").into(),
         number: true,
         yes: (due("Pausa 10 min", "10 min break"), Act::Timer(600)),
-        mood: Mood::Calm,
+        ..Default::default()
     })
 }
 /// Late in the evening: tomorrow begins early.
@@ -87,7 +111,7 @@ fn tomorrow(st: &State) -> Option<Idea> {
         return None;
     }
     let begins = if late { due("Oggi si inizia: {}", "Today begins: {}") } else { due("Domani si inizia: {}", "Tomorrow begins: {}") };
-    Some(Idea { id: "tomorrow".into(), title: st.clock(minutes(start)), sub: begins.replace("{}", &title), number: true, yes: calendar(), mood: Mood::Calm })
+    Some(Idea { id: "tomorrow".into(), title: st.clock(minutes(start)), sub: begins.replace("{}", &title), number: true, yes: calendar(), ..Default::default() })
 }
 fn disk(st: &State) -> Option<Idea> {
     Some(Idea {
@@ -96,7 +120,7 @@ fn disk(st: &State) -> Option<Idea> {
         sub: due("liberi: disco quasi pieno", "free: the disk is nearly full").into(),
         number: true,
         yes: (due("Libera spazio", "Free up space"), Act::Url("ms-settings:storagesense".into())),
-        mood: Mood::Calm,
+        ..Default::default()
     })
 }
 /// Putting this one off keeps it away for a week, in the pill as well.
@@ -221,12 +245,12 @@ mod tests {
         for n in 2..=5 {
             st.screen.add(day.add(-n), "a", 3 * HOUR);
         }
-        assert_eq!(told(&st), "Yesterday less than usual −2h 0m");
+        assert_eq!(told(&st), "Yesterday less than usual −2h");
         assert_eq!(noticed(&st, None).unwrap().bars, Some([("Yesterday", HOUR), ("Usually", 3 * HOUR)]));
         st.streak = LONG;
-        assert_eq!(told(&st), "At the PC for 2h 0m in a row");
+        assert_eq!(told(&st), "At the PC for 2h in a row");
         let break_ = idea(&st);
-        assert_ne!(noticed(&st, break_.as_ref()).unwrap().words, "At the PC for 2h 0m in a row", "not twice");
+        assert_ne!(noticed(&st, break_.as_ref()).unwrap().words, "At the PC for 2h in a row", "not twice");
         st.screen.add(day, "a", 5 * HOUR);
         assert!(told(&st).starts_with("More at the PC than usual +"));
     }

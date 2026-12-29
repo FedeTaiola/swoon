@@ -53,6 +53,8 @@ pub enum Grab {
     },
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
+    /// Dragged up and down: from where, from which value, and how far the whole way is.
+    Rise(Slide, f32, f32, f32),
     Text(Field, Slot),
     /// A card of the left panel: where it was taken, and how high it was.
     Card(Card, f32, f32),
@@ -192,6 +194,18 @@ impl App {
                     _ => {}
                 }
             }
+            Grab::Rise(s, from, v, h) => {
+                let (s, v) = (s.clone(), *v + (*from - y) / *h);
+                let was = self.dirty;
+                self.slide_to(&s, v.clamp(0.0, 1.0));
+                self.dirty = was | topic::TIDE;
+            }
+            Grab::Slide(Slide::Letters, r, _) => {
+                let r = *r;
+                if let Some(slot) = self.start_on(n) {
+                    self.az_to(n, slot, y - r.y, r.h, true);
+                }
+            }
             Grab::Slide(s, r, thick) => {
                 let (s, r, thick) = (s.clone(), *r, *thick);
                 self.slide(&s, r, thick, x);
@@ -258,6 +272,7 @@ impl App {
 
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
+        self.az_point(n, at);
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
@@ -291,9 +306,15 @@ impl App {
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
+        // The sun of the day follows the pointer.
+        if let Some(Act::Hour(h)) = spot.as_ref().map(|s| &s.act) {
+            if self.st.hour != Some(*h) {
+                self.act(Act::Hour(*h), self.keyboard());
+            }
+        }
         win::cursor(match &spot {
             Some(s) if s.role == Role::Field => win::Cursor::Text,
-            Some(s) if matches!(s.act, Act::Slide(Slide::Card(_))) => win::Cursor::Size,
+            Some(s) if s.tall || matches!(s.act, Act::Slide(Slide::Card(_))) => win::Cursor::Size,
             _ => win::Cursor::Arrow,
         });
         // Pointing chooses in the switcher only after the cursor has moved.
@@ -424,6 +445,12 @@ impl App {
         self.grab = match (&spot.act, button) {
             // It is as high as its place says, less the hair at which places are painted.
             (Act::Slide(Slide::Card(card)), Button::Left) => Grab::Card(*card, y, r.h),
+            (Act::Slide(Slide::Letters), Button::Left) => {
+                self.st.az.held = true;
+                self.az_to(n, slot, y - r.y, r.h, true);
+                Grab::Slide(Slide::Letters, r, false)
+            }
+            (Act::Slide(s), Button::Left) if spot.tall => Grab::Rise(s.clone(), y, spot.value, r.h * 0.9),
             (Act::Slide(s), Button::Left) => {
                 // Those of the panels have a knob that stays inside the groove.
                 let thick = matches!(s, Slide::Volume | Slide::App(_) | Slide::Brightness(_));
@@ -520,7 +547,7 @@ impl App {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
             }
-            Grab::Slide(s, ..) => self.slide_end(&s),
+            Grab::Slide(s, ..) | Grab::Rise(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Island(..) => {
                 self.shown.held = None;
@@ -545,7 +572,7 @@ impl App {
                     self.feel(n, slot, place, None);
                 }
             }
-            Grab::Slide(s, ..) => self.slide_end(&s),
+            Grab::Slide(s, ..) | Grab::Rise(s, ..) => self.slide_end(&s),
             Grab::App(id, win) => {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
@@ -570,6 +597,8 @@ impl App {
     }
     pub fn slide_to(&mut self, s: &Slide, v: f32) {
         match s {
+            // Chosen by height, see `az_to`.
+            Slide::Letters => {}
             Slide::Volume => {
                 if self.st.sound.muted && v > 0.0 {
                     let _ = self.to.audio.send(audio::Cmd::ToggleMute);
@@ -680,6 +709,14 @@ impl App {
         self.dirty |= topic::VIEW;
     }
     fn slide_end(&mut self, s: &Slide) {
+        if *s == Slide::Letters {
+            self.st.az.held = false;
+            self.later(Tick::Az, 1100);
+            self.az_refresh();
+        }
+        if matches!(s, Slide::Volume) {
+            self.st.comp.conta("volume", self.st.today());
+        }
         // A song is moved once, when the finger lifts.
         if let (Slide::Seek, Some(t)) = (s, &self.st.track) {
             let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
@@ -807,6 +844,7 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Assist(Assist::Rest) => Some(Field::Chiedi),
             _ => None,
         }
     }
@@ -942,6 +980,8 @@ impl App {
                 self.search_again();
             }
             Field::Town => self.later(Tick::Towns, 350),
+            // What was understood is said below.
+            Field::Agenda => self.dirty |= topic::VIEW,
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
             _ => {}
@@ -976,6 +1016,12 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
+                    Some(Field::Chiedi) if !self.st.draft(Field::Chiedi).is_empty() => {
+                        self.st.drafts.remove(&Field::Chiedi);
+                        self.dirty |= topic::EDIT;
+                    }
+                    // Work goes on behind it.
+                    _ if self.panel() == Some(&What::Assist(Assist::Rest)) && self.st.comp.carta.as_ref().is_some_and(|c| c.id != "lavoro") => self.act(Act::Comp(crate::compagno::Cosa::Lascia), self.keyboard()),
                     // First back to all the cards.
                     _ if matches!(self.panel(), Some(What::Quick(q)) if *q != Quick::Main) => self.act(Act::Open(What::Quick(Quick::Main)), self.keyboard()),
                     // A window stays until it is closed.
@@ -992,6 +1038,14 @@ impl App {
                 return self.act(Act::Kind(to), self.keyboard());
             }
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
+            VK_UP | VK_DOWN if !menu && self.focus.is_none() && !searching && self.st.all_apps && self.panel() == Some(&What::Start) => return self.az_step(if k == VK_UP { -1 } else { 1 }),
+            VK_LEFT | VK_RIGHT if !menu && self.focus.is_none() && self.panel() == Some(&What::Assist(Assist::Screen)) && !self.st.week_view => {
+                if let Some((h, (a, b))) = crate::views::giornata::chosen(&self.st) {
+                    let h = (h as i64 + if k == VK_LEFT { -1 } else { 1 }).clamp(a as i64, b as i64);
+                    self.act(Act::Hour(h as u8), self.keyboard());
+                }
+                return;
+            }
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
                 let n = self.st.results.len();
@@ -1045,6 +1099,100 @@ impl App {
         }
     }
     /// An action started from the keyboard happens on the open panel.
+    // The letters of «All apps».
+
+    fn start_on(&self, n: usize) -> Option<Slot> {
+        let is_start = |s: &Slot| self.screens[n].surface(*s).is_some_and(|s| s.what == What::Start);
+        [Slot::Sheet, Slot::Pop, Slot::Bar(Island::Pill)].into_iter().find(is_start)
+    }
+    fn az_refresh(&mut self) {
+        for n in 0..self.screens.len() {
+            if let Some(slot) = self.start_on(n) {
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.letters(cx, &What::Start));
+            }
+        }
+    }
+    /// Raise the wave at `y` of a column `h` high; `go`: take the list to that letter too.
+    fn az_to(&mut self, n: usize, slot: Slot, y: f32, h: f32, go: bool) {
+        self.cancel(Tick::Az);
+        let all = crate::views::start::letters(&self.st);
+        if all.is_empty() {
+            return;
+        }
+        let y = y.clamp(0.0, h);
+        // Small moves are not worth a step of the springs.
+        let same = self.st.az.y.is_some_and(|was| (was - y).abs() < 1.5);
+        let (l, first) = all[crate::views::az::at(all.len(), h, y)];
+        let turn = go && (self.st.az.letter != Some(l) || !self.st.unfold.open("az"));
+        if same && !turn {
+            return;
+        }
+        self.st.az.y = Some(y);
+        if turn {
+            self.st.az.letter = Some(l);
+            self.st.unfold.go("az", 1.0, self.motion.panel(), Instant::now());
+            self.later(Tick::Frame, 0);
+            let to = crate::views::start::letter_y(&self.st, first) - 100.0;
+            let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.jump(cx, &What::Start, to));
+        }
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.letters(cx, &What::Start));
+    }
+    /// The pointer alone raises the wave; it goes down when the pointer leaves.
+    fn az_point(&mut self, n: usize, at: Option<(f32, f32)>) {
+        if self.st.az.held || self.panel() != Some(&What::Start) || !self.st.all_apps {
+            return;
+        }
+        let over = at.filter(|_| self.shown.menu.is_none()).and_then(|(x, y)| {
+            let (slot, place) = self.screens[n].hit(&self.st, x, y)?;
+            let (s, r) = self.screens[n].spot(slot, place?)?;
+            matches!(s.act, Act::Slide(Slide::Letters)).then_some((slot, y - r.y, r.h))
+        });
+        match over {
+            Some((slot, y, h)) => self.az_to(n, slot, y, h, false),
+            None if self.st.az.y.take().is_some() => {
+                self.az_refresh();
+                self.later(Tick::Az, 1100);
+            }
+            None => {}
+        }
+    }
+    /// Up and down on the keyboard: one letter on.
+    fn az_step(&mut self, by: isize) {
+        let Some((n, slot)) = self.front() else { return };
+        let all = crate::views::start::letters(&self.st);
+        if all.is_empty() {
+            return;
+        }
+        let h = crate::views::start::LETTERS_H;
+        let now = all.iter().position(|x| Some(x.0) == self.st.az.letter);
+        let i = now.map_or(if by < 0 { all.len() - 1 } else { 0 }, |i| (i as isize + by).clamp(0, all.len() as isize - 1) as usize);
+        self.az_to(n, slot, (i as f32 + 0.5) * h / all.len() as f32, h, true);
+        self.later(Tick::Az, 1100);
+    }
+    /// A moment after the last choice all apps are as clear as before.
+    pub fn az_done(&mut self) {
+        if self.st.az.held {
+            return;
+        }
+        if self.st.az.y.take().is_some() {
+            self.az_refresh();
+        }
+        if self.st.unfold.open("az") {
+            self.st.unfold.go("az", 0.0, self.motion.panel(), Instant::now());
+            self.later(Tick::Frame, 0);
+        }
+    }
+
+    /// Win+X: the menu of the logo, or away with it.
+    fn tools(&mut self) {
+        let what = What::Menu(Menu::Tools);
+        if self.shown.menu.as_ref().is_some_and(|m| m.what == what) {
+            return self.close_menu();
+        }
+        let monitor = self.keyboard().monitor;
+        let bar = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| s.island(Island::Apps)).unwrap_or_default();
+        self.open_menu(what, monitor, bar.x + 30.0, bar.y);
+    }
     pub fn keyboard(&self) -> At {
         let monitor = self.shown.panel.as_ref().map_or(self.st.monitor, |p| p.monitor);
         let r = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| s.island(Island::Pill)).unwrap_or_default();
@@ -1226,6 +1374,7 @@ impl App {
             Key::Search => toggle(self, What::Start, false),
             Key::Assist => toggle(self, What::Assist(Assist::Rest), false),
             Key::Clips => toggle(self, What::Clips, false),
+            Key::Tools => self.tools(),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {
@@ -1260,6 +1409,7 @@ impl App {
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {
                     self.windows();
+                    self.st.comp.conta("alt tab", self.st.today());
                     self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
                     self.st.switch = self.switch_all.clone();
                     self.st.selected = 0;
@@ -1421,7 +1571,10 @@ impl App {
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
-                        self.open_soft(What::Clips, m, r);
+                        if !self.lavora() {
+                            self.comp_sopra();
+                        }
+                        self.open_soft(What::Assist(Assist::Rest), m, r);
                     }
                 }
                 self.cancel(Tick::Unhover);
@@ -1429,8 +1582,17 @@ impl App {
             None => self.after(Tick::Unhover, 350),
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    pub fn dropped(&mut self, h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        // Into the sea, or elsewhere on the bar?
+        let nel_mare = self.panel() == Some(&What::Assist(Assist::Rest)) && !self.lavora() && self.index(h).is_some_and(|n| {
+            let (x, y) = self.screens[n].desktop_point(self.last.0, self.last.1);
+            matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Sheet | Slot::Bar(Island::Pill), _)))
+        });
+        if nel_mare && !files.is_empty() {
+            self.comp_cade(files);
+            return self.keep_open(h);
+        }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {

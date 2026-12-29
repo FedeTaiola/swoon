@@ -842,6 +842,12 @@ impl Overlay {
             s.page.levels(v, time);
         }
     }
+    /// The same for the panel, which listens to the microphone.
+    pub fn sente(&self, v: &[f32; 5], time: Duration) {
+        if let Some(s) = &self.sheet {
+            s.page.levels(v, time);
+        }
+    }
     pub fn has_wave(&self) -> bool {
         self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave())
     }

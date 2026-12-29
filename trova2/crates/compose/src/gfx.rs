@@ -1,12 +1,13 @@
 //! Devices shared by the whole process, and surfaces to paint on.
 use crate::effect::Shape;
 use crate::painter::{drawing, Painter, Shared};
+use smooth_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use windows::core::*;
 use windows::Foundation::Size;
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
-use windows::Win32::Foundation::{HMODULE, POINT};
+use windows::Win32::Foundation::{HMODULE, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::*;
@@ -180,6 +181,37 @@ impl Layer {
             self.painted.set(self.gfx.generation());
             Ok(())
         }
+    }
+    /// Paint only what lies in `area` again; the rest stays as it was. Says whether it could: it takes a surface that is
+    /// whole and of this size.
+    pub fn patch(&self, (w, h): (f32, f32), scale: f32, area: Rect, draw: impl FnOnce(&mut Painter)) -> Result<bool> {
+        let px = ((w * scale).ceil().max(1.0) as i32, (h * scale).ceil().max(1.0) as i32);
+        let slot = self.surface.borrow();
+        let Some(s) = slot.as_ref().filter(|_| self.size.get() == px && !self.stale()) else { return Ok(false) };
+        let part = RECT {
+            left: ((area.x * scale).floor() as i32).clamp(0, px.0),
+            top: ((area.y * scale).floor() as i32).clamp(0, px.1),
+            right: ((area.right() * scale).ceil() as i32).clamp(0, px.0),
+            bottom: ((area.bottom() * scale).ceil() as i32).clamp(0, px.1),
+        };
+        if part.left >= part.right || part.top >= part.bottom {
+            return Ok(false);
+        }
+        unsafe {
+            let interop: ICompositionDrawingSurfaceInterop = s.cast()?;
+            let mut at = POINT::default();
+            let dc: ID2D1DeviceContext = interop.BeginDraw(Some(&part), &mut at)?;
+            dc.SetDpi(96.0, 96.0);
+            let base = Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: (at.x - part.left) as f32, M32: (at.y - part.top) as f32 };
+            let mut p = Painter::new(&dc, &self.gfx, base, scale, (w, h));
+            let k = 1.0 / scale;
+            p.clip(rect(part.left as f32 * k, part.top as f32 * k, (part.right - part.left) as f32 * k, (part.bottom - part.top) as f32 * k));
+            dc.Clear(None);
+            draw(&mut p);
+            p.unclip();
+            interop.EndDraw()?;
+        }
+        Ok(true)
     }
     /// Pixels that scale with the visual, for things that get magnified.
     pub fn stretch(&self) -> Result<()> {

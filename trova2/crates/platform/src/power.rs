@@ -20,6 +20,11 @@ pub struct Battery {
     pub saver: bool,
     pub minutes: Option<u32>,
 }
+/// An update waits for Windows to start again.
+pub fn wants_restart() -> bool {
+    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+    crate::util::reg_keys(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update").iter().any(|k| k == "RebootRequired")
+}
 pub fn battery() -> Option<Battery> {
     let mut s = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut s).ok()? };

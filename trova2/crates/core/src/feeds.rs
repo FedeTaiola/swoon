@@ -49,6 +49,9 @@ pub fn sky(code: i64) -> Sky {
     }
 }
 
+/// Local hour, temperature, sky, chance of rain.
+pub type Hour = (u8, f32, Sky, f32);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Weather {
     pub temp: f32,
@@ -57,8 +60,13 @@ pub struct Weather {
     pub humidity: f32,
     pub sky: Sky,
     pub day: bool,
-    /// Local hour, temperature, sky, chance of rain.
-    pub hours: Vec<(u8, f32, Sky, f32)>,
+    /// The next 24 hours.
+    pub hours: Vec<Hour>,
+    /// All the hours of each of the days, in the order of `days`.
+    pub week: Vec<Vec<Hour>>,
+    /// The ultraviolet index now, and the air by the European index (asked elsewhere, see `air`).
+    pub uv: Option<f32>,
+    pub air: Option<f32>,
     /// Date, low, high, sky.
     pub days: Vec<(Date, f32, f32, Sky)>,
     /// When the sun rises and sets on these days, in minutes.
@@ -72,21 +80,24 @@ pub fn weather(json: &str) -> Option<Weather> {
     let f = |x: &Value| x.as_f64().unwrap_or(0.0) as f32;
     let now = c["time"].as_str()?;
     let h = &v["hourly"];
-    let hours = h["time"]
+    let all: Vec<(&str, Hour)> = h["time"]
         .as_array()?
         .iter()
         .enumerate()
-        .filter(|(_, t)| t.as_str().is_some_and(|t| t >= now.get(..13).unwrap_or(now)))
-        .take(24)
-        .filter_map(|(i, t)| Some((t.as_str()?.get(11..13)?.parse().ok()?, f(&h["temperature_2m"][i]), sky(h["weather_code"][i].as_i64()?), f(&h["precipitation_probability"][i]))))
+        .filter_map(|(i, t)| {
+            let t = t.as_str()?;
+            Some((t, (t.get(11..13)?.parse().ok()?, f(&h["temperature_2m"][i]), sky(h["weather_code"][i].as_i64()?), f(&h["precipitation_probability"][i]))))
+        })
         .collect();
+    let hours = all.iter().filter(|x| x.0 >= now.get(..13).unwrap_or(now)).take(24).map(|x| x.1).collect();
     let d = &v["daily"];
     let days = d["time"]
         .as_array()?
         .iter()
         .enumerate()
         .filter_map(|(i, t)| Some((Date::parse(t.as_str()?)?, f(&d["temperature_2m_min"][i]), f(&d["temperature_2m_max"][i]), sky(d["weather_code"][i].as_i64()?))))
-        .collect();
+        .collect::<Vec<_>>();
+    let week = days.iter().map(|d| all.iter().filter(|x| x.0.starts_with(&d.0.key())).map(|x| x.1).collect()).collect();
     let at = |t: &Value| -> Option<i64> {
         let t = t.as_str()?;
         Some(t.get(11..13)?.parse::<i64>().ok()? * 60 + t.get(14..16)?.parse::<i64>().ok()?)
@@ -100,10 +111,19 @@ pub fn weather(json: &str) -> Option<Weather> {
         sky: sky(c["weather_code"].as_i64()?),
         day: c["is_day"].as_i64() != Some(0),
         hours,
+        week,
+        uv: c["uv_index"].as_f64().map(|x| x as f32),
+        air: None,
         days,
         sun,
         place: String::new(),
     })
+}
+
+/// The European air quality index now, from Open-Meteo.
+pub fn air(json: &str) -> Option<f32> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    v["current"]["european_aqi"].as_f64().map(|x| x as f32)
 }
 
 /// The public contributions calendar of a GitHub profile: `(date, level 0-4, count)`, oldest first.
@@ -149,6 +169,14 @@ pub fn vdf<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hours_of_each_day_and_the_air() {
+        let json = r#"{"current":{"time":"2026-12-24T23:15","weather_code":0,"uv_index":2.4},"hourly":{"time":["2026-12-24T22:00","2026-12-24T23:00","2026-12-25T00:00"],"temperature_2m":[1,2,3],"weather_code":[0,0,61],"precipitation_probability":[0,0,40]},"daily":{"time":["2026-12-24","2026-12-25"],"temperature_2m_min":[0,1],"temperature_2m_max":[4,5],"weather_code":[0,61]}}"#;
+        let w = weather(json).unwrap();
+        assert_eq!((w.week[0].len(), w.week[1].len(), w.hours.len(), w.uv), (2, 1, 2, Some(2.4)));
+        assert_eq!(air(r#"{"current":{"european_aqi":35}}"#), Some(35.0));
+        assert_eq!(air("{}"), None);
+    }
     #[test]
     fn picks_a_london() {
         let t = towns(

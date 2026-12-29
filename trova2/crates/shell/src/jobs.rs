@@ -28,6 +28,16 @@ pub enum Msg {
     Levels([f32; os::audio::BANDS]),
     Sound(os::audio::Sound),
     Net(os::net::Net),
+    /// The words in a picture, by its path.
+    Read(String, String),
+    Downloaded(os::downloads::Download),
+    /// The words of a song; `None` if asking did not work.
+    Words(String, Option<Vec<smooth_core::lyrics::Line>>),
+    Drives(Vec<os::drives::Drive>),
+    /// The number of the drive and whether it has let go.
+    Ejected(u32, bool),
+    /// Where the speed test is by now.
+    Speed(crate::speed::Reading),
     Reach(os::probe::Reach),
     Screens(Vec<os::power::Screen>),
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
@@ -67,7 +77,10 @@ pub enum Msg {
     Habits(smooth_core::finder::Habits, smooth_core::finder::Habits),
     Photo(Pixels),
     Claude(Option<crate::claude::Use>),
+    Comp(crate::compagno::Novita),
     Weather(Option<Weather>),
+    /// Whether the picture of the week is in Pictures.
+    Saved(bool),
     Towns(Vec<Town>),
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
@@ -215,6 +228,8 @@ pub struct StatsAsk {
     pub disks: bool,
     pub disk_activity: bool,
     pub top: Option<bool>,
+    /// What can be pulled out, too.
+    pub drives: bool,
 }
 
 /// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
@@ -236,9 +251,44 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
                 }
             };
             link.send(Msg::Stats(now, list));
+            if ask.drives {
+                link.send(Msg::Drives(os::drives::list()));
+            }
         }
     });
     tx
+}
+
+/// Off the screen, so it may take its time.
+pub fn eject(link: &Link, d: os::drives::Drive) {
+    let link = link.clone();
+    thread("eject", move || {
+        let done = os::drives::eject(&d);
+        link.send(Msg::Ejected(d.number, done));
+    });
+}
+
+pub fn words(link: &Link, song: String, url: String, duration: f64) {
+    let link = link.clone();
+    thread("lyrics", move || {
+        use smooth_core::lyrics::{pick, songs};
+        let lines = |all: Vec<smooth_core::lyrics::Song>| pick(&all, duration).map_or_else(Vec::new, |s| s.lines.to_vec());
+        let found = match os::web::get(&url) {
+            Ok(j) => Some(lines(songs(&j))),
+            Err(e) if os::web::missing(&e) => Some(vec![]),
+            Err(_) => None,
+        };
+        link.send(Msg::Words(song, found))
+    });
+}
+
+/// Read a picture, off the screen: it takes a while.
+pub fn read(link: &Link, path: String) {
+    let link = link.clone();
+    thread("words in a picture", move || {
+        let text = os::ocr::read(&path).map(|l| l.join("\n")).unwrap_or_default();
+        link.send(Msg::Read(path, text))
+    });
 }
 
 static APPS: AtomicU64 = AtomicU64::new(0);
@@ -379,11 +429,25 @@ fn indexed(query: &str) -> Vec<os::everything::Found> {
 }
 static QUERY: AtomicU64 = AtomicU64::new(0);
 
+/// A picture, into Pictures.
+pub fn save_picture(link: &Link, name: String, p: os::image::Pixels) {
+    let link = link.clone();
+    thread("save picture", move || {
+        let ok = os::apps::pictures().is_some_and(|d| os::image::save_png(&d.join(name), &p).is_ok());
+        link.send(Msg::Saved(ok));
+    });
+}
 /// For a town, or for where Windows says we are.
 pub fn weather(link: &Link, t: Option<Town>) {
     let link = link.clone();
     thread("weather", move || {
-        let w = t.or_else(here).and_then(|t| Some(feeds::Weather { place: t.name.clone(), ..feeds::weather(&os::web::get(&forecast(&t)).ok()?)? }));
+        let w = t.or_else(here).and_then(|t| {
+            let w = feeds::weather(&os::web::get(&forecast(&t)).ok()?)?;
+            // The air is asked elsewhere, and the weather does not wait to fail with it.
+            let url = format!("https://air-quality-api.open-meteo.com/v1/air-quality?latitude={:.3}&longitude={:.3}&current=european_aqi", t.lat, t.lon);
+            let air = os::web::get(&url).ok().and_then(|j| feeds::air(&j));
+            Some(feeds::Weather { place: t.name.clone(), air, ..w })
+        });
         link.send(Msg::Weather(w));
     });
 }
@@ -405,7 +469,7 @@ fn here() -> Option<Town> {
 }
 fn forecast(t: &Town) -> String {
     format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=7",
+        "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day,uv_index&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=7",
         t.lat, t.lon
     )
 }

@@ -3,7 +3,8 @@
 use crate::image::{self, Pixels};
 use crate::util::{hwnd, id, text};
 use crate::Post;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
@@ -65,12 +66,27 @@ fn pin_key(r: &Request, by_guid: bool) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Icons(Vec<Icon>),
+    /// How far programs are with something, by window.
+    Progress(HashMap<isize, Progress>),
     /// An old-style balloon: icon owner, title, text.
     Balloon {
         hwnd: isize,
         title: String,
         body: String,
     },
+}
+
+/// How far a program is, such as with copying files, as it tells its taskbar button.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Progress {
+    pub percent: u8,
+    pub pace: Pace,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pace {
+    Going,
+    Paused,
+    Failed,
 }
 
 /// One request to add, change or remove an icon, as it travels between processes.
@@ -253,8 +269,114 @@ impl Restart {
     }
 }
 
+/// Keep what a window says about its progress. Says whether anything changed that can be seen.
+fn put_progress(all: &mut HashMap<isize, Progress>, window: isize, m: u32, l: isize) -> bool {
+    let was = all.get(&window).copied();
+    let now = match (m, TBPFLAG(l as i32)) {
+        // A number alone starts it, too.
+        (DONE, _) => Some(Progress { percent: (l.clamp(0, WHOLE) * 100 / WHOLE) as u8, pace: was.map_or(Pace::Going, |p| p.pace) }),
+        (_, TBPF_NORMAL) => Some(Progress { percent: was.map_or(0, |p| p.percent), pace: Pace::Going }),
+        (_, TBPF_PAUSED) => Some(Progress { percent: was.map_or(100, |p| p.percent), pace: Pace::Paused }),
+        (_, TBPF_ERROR) => Some(Progress { percent: was.map_or(100, |p| p.percent), pace: Pace::Failed }),
+        // Finished, or at work without knowing for how long.
+        _ => None,
+    };
+    match now {
+        Some(p) => all.insert(window, p),
+        None => all.remove(&window),
+    };
+    was != now
+}
+
+/// Programs look on the first taskbar for the window that keeps the list of tasks. Without it `ITaskbarList` refuses to
+/// work at all, which some programs do not survive.
+const TASKS: PCWSTR = w!("TaskbandHWND");
+/// Where the one of Explorer is noted on its taskbar while ours takes its place.
+const REAL: PCWSTR = w!("Swoon.Tasks");
+/// The class of ours, and the window itself.
+const OURS: &str = "SwoonTasks";
+static LIST: AtomicIsize = AtomicIsize::new(0);
+/// How far it is, out of `WHOLE`, and how it is going (`SetProgressValue`, `SetProgressState`). Not documented.
+const DONE: u32 = WM_USER + 64;
+const PACE: u32 = WM_USER + 65;
+const WHOLE: isize = 65534;
+
+/// A list of tasks that is there and not ours, nor that of a copy before.
+unsafe fn foreign(h: HANDLE) -> Option<HWND> {
+    let h = HWND(h.0);
+    (unsafe { IsWindow(Some(h)) }.as_bool() && crate::wins::class(h) != OURS).then_some(h)
+}
+unsafe fn noted(bar: HWND) -> Option<HWND> {
+    unsafe { foreign(GetPropW(bar, REAL)) }
+}
+/// Explorer's own list of tasks. It has a new one whenever it starts again.
+fn real_tasks() -> Option<HWND> {
+    thread_local!(static KNOWN: Cell<isize> = const { Cell::new(0) });
+    let known = hwnd(KNOWN.get());
+    unsafe {
+        if IsWindow(Some(known)).as_bool() {
+            return Some(known);
+        }
+        let bar = explorer()?;
+        let real = noted(bar).or_else(|| foreign(GetPropW(bar, TASKS)))?;
+        KNOWN.set(id(real));
+        Some(real)
+    }
+}
+/// Explorer can lift its taskbar to where no other program may follow, and then it is the first one that programs find.
+/// So it names our list of tasks as well. What it had is noted beside it, for whoever has to put it back.
+unsafe fn stand_in(ours: isize) {
+    unsafe {
+        let Some(bar) = explorer().filter(|_| ours != 0) else { return };
+        let now = GetPropW(bar, TASKS);
+        if now.0 as isize == ours {
+            return;
+        }
+        if let Some(real) = foreign(now) {
+            let _ = SetPropW(bar, REAL, Some(HANDLE(real.0)));
+        }
+        if noted(bar).is_some() {
+            let _ = SetPropW(bar, TASKS, Some(HANDLE(ours as _)));
+        }
+    }
+}
+/// Give Explorer its own list of tasks back. Safe to call at any time, from any process.
+pub fn return_tasks() {
+    unsafe {
+        let Some(bar) = explorer() else { return };
+        if let Some(real) = noted(bar).filter(|_| foreign(GetPropW(bar, TASKS)).is_none()) {
+            let _ = SetPropW(bar, TASKS, Some(HANDLE(real.0)));
+        }
+        let _ = RemovePropW(bar, REAL);
+    }
+}
+
+/// Stands in for Explorer's list of tasks: notes how far programs are and passes everything on.
+unsafe extern "system" fn tasks_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if m < WM_USER {
+        return unsafe { DefWindowProcW(h, m, w, l) };
+    }
+    if let DONE | PACE = m {
+        let news = HOST.with_borrow_mut(|host| {
+            let host = host.as_mut()?;
+            put_progress(&mut host.progress, w.0 as isize, m, l.0).then(|| (host.post.clone(), host.progress.clone()))
+        });
+        if let Some((post, all)) = news {
+            post(Event::Progress(all));
+        }
+    }
+    let mut out = 0usize;
+    if let Some(real) = real_tasks() {
+        unsafe {
+            SendMessageTimeoutW(real, m, w, l, SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG, 1500, Some(&mut out));
+        }
+    }
+    LRESULT(out as isize)
+}
+
 struct Host {
     icons: Vec<Icon>,
+    progress: HashMap<isize, Progress>,
     post: Post<Event>,
     restart: Restart,
 }
@@ -389,12 +511,14 @@ unsafe fn forward_appbar(w: WPARAM, c: &COPYDATASTRUCT) -> LRESULT {
 /// Programs look on the first taskbar for the window that keeps the list of tasks. Without it `ITaskbarList` refuses to
 /// work at all, which some programs do not survive. Explorer still has one, and a new one whenever it starts again.
 unsafe fn lend_tasks(h: HWND) -> isize {
-    const NAME: PCWSTR = w!("TaskbandHWND");
     unsafe {
         let bar = explorer();
-        let real = bar.map(|e| GetPropW(e, NAME)).unwrap_or_default();
-        if real != GetPropW(h, NAME) {
-            let _ = if real.is_invalid() { RemovePropW(h, NAME).map(|_| ()) } else { SetPropW(h, NAME, Some(real)) };
+        // A new Explorer has a new list; ours stands in for it.
+        let ours = LIST.load(Relaxed);
+        stand_in(ours);
+        let real = if ours != 0 { HANDLE(ours as _) } else { bar.map(|e| GetPropW(e, TASKS)).unwrap_or_default() };
+        if real != GetPropW(h, TASKS) {
+            let _ = if real.is_invalid() { RemovePropW(h, TASKS).map(|_| ()) } else { SetPropW(h, TASKS, Some(real)) };
         }
         bar.map_or(0, id)
     }
@@ -449,6 +573,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
                 }
+                let gone = HOST.with_borrow_mut(|host| {
+                    let host = host.as_mut()?;
+                    let n = host.progress.len();
+                    host.progress.retain(|w, _| crate::wins::exists(*w));
+                    (n != host.progress.len()).then(|| (host.post.clone(), host.progress.clone()))
+                });
+                if let Some((p, all)) = gone {
+                    p(Event::Progress(all));
+                }
                 let mut ask = vec![];
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
@@ -490,12 +623,23 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], post, restart: Restart::default() }));
+        HOST.set(Some(Host { icons: vec![], progress: HashMap::new(), post, restart: Restart::default() }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
         // Programs running as administrator are allowed to talk to us, and so are the ones below.
         let _ = ChangeWindowMessageFilterEx(h, WM_COPYDATA, MSGFLT_ALLOW, None);
+        // The window that programs tell how far they are.
+        let class = w!("SwoonTasks");
+        let wc = WNDCLASSW { lpfnWndProc: Some(tasks_proc), hInstance: hi.into(), lpszClassName: class, ..Default::default() };
+        RegisterClassW(&wc);
+        let tasks = CreateWindowExW(Default::default(), class, None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hi.into()), None).ok();
+        if let Some(t) = tasks {
+            for m in WM_USER..WM_USER + 1024 {
+                let _ = ChangeWindowMessageFilterEx(t, m, MSGFLT_ALLOW, None);
+            }
+            LIST.store(id(t), Relaxed);
+        }
         let bar = lend_tasks(h);
         HOST.with_borrow_mut(|host| {
             if let Some(host) = host {
@@ -510,8 +654,15 @@ pub fn start(post: Post<Event>) {
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);
         }
+        // Explorer gets its own list back before ours is gone.
+        return_tasks();
+        if let Some(t) = tasks {
+            LIST.store(0, Relaxed);
+            let _ = DestroyWindow(t);
+        }
         WINDOW.store(0, Relaxed);
         let _ = UnregisterClassW(w!("Shell_TrayWnd"), Some(hi.into()));
+        let _ = UnregisterClassW(w!("SwoonTasks"), Some(hi.into()));
     });
 }
 pub fn stop() {
@@ -720,5 +871,15 @@ mod tests {
         msg.shared = 0x1234;
         msg.data.size = 48;
         assert!(!appbar_needs_remarshal(64, &msg));
+    }
+    #[test]
+    fn progress_grows_pauses_and_ends() {
+        let mut all = HashMap::new();
+        let mut go = |m, l| (put_progress(&mut all, 7, m, l), all.get(&7).map(|p| (p.percent, p.pace)));
+        assert_eq!(go(PACE, TBPF_INDETERMINATE.0 as isize), (false, None), "no number to show");
+        assert_eq!(go(DONE, WHOLE / 2), (true, Some((50, Pace::Going))));
+        assert_eq!(go(PACE, TBPF_PAUSED.0 as isize), (true, Some((50, Pace::Paused))));
+        assert_eq!(go(DONE, WHOLE * 9), (true, Some((100, Pace::Paused))));
+        assert_eq!(go(PACE, TBPF_NOPROGRESS.0 as isize), (true, None));
     }
 }

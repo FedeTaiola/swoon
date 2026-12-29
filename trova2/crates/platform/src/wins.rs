@@ -47,7 +47,7 @@ pub struct Lister {
     owners: RefCell<HashMap<isize, Owner>>,
 }
 
-fn class(h: HWND) -> String {
+pub(crate) fn class(h: HWND) -> String {
     let mut b = [0u16; 128];
     let n = unsafe { GetClassNameW(h, &mut b) };
     String::from_utf16_lossy(&b[..n.max(0) as usize])
@@ -313,6 +313,33 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
         }
         true
     }
+}
+/// What is seen of a window that is open, and whether it is maximised. A minimised one says where it would come back to.
+pub fn place(h: isize) -> Option<([i32; 4], bool)> {
+    unsafe {
+        let w = hwnd(h);
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        GetWindowPlacement(w, &mut p).ok()?;
+        let (mut r, hidden) = (p.rcNormalPosition, IsIconic(w).as_bool());
+        if !hidden {
+            GetWindowRect(w, &mut r).ok()?;
+        }
+        let large = IsZoomed(w).as_bool() || hidden && p.flags.contains(WPF_RESTORETOMAXIMIZED);
+        Some(([r.left, r.top, r.right - r.left, r.bottom - r.top], large))
+    }
+}
+/// Put a window there again. A place on a screen that is gone is left alone.
+pub fn put(h: isize, [x, y, w, t]: [i32; 4], maximized: bool) -> bool {
+    let m = unsafe { MonitorFromRect(&RECT { left: x, top: y, right: x + w, bottom: y + t }, MONITOR_DEFAULTTONULL) };
+    if m.is_invalid() || w <= 0 || t <= 0 {
+        return false;
+    }
+    let mut r = rect(x as f32, y as f32, w as f32, t as f32);
+    if maximized {
+        // So that there is something smaller to go back to.
+        r = r.inset(r.w * 0.1, r.h * 0.1);
+    }
+    move_to(h, &Landing { monitor: id_of(m), seen: r, place: r, maximized })
 }
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize

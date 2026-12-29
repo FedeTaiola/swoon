@@ -26,6 +26,8 @@ pub enum Mood {
     Hello,
     /// The sun shakes its head.
     No,
+    /// It thinks, or listens: the waves go to and fro under a quiet sun.
+    Pensa,
     /// So many minutes until something begins: they stand in a big sun.
     Soon(u8),
 }
@@ -273,6 +275,11 @@ impl Sea {
                 }
                 for s in &self.suns {
                     self.sway(&s.visual, h!("Offset.Y"), y - 6.0 * k, 16.0 * k)?;
+                }
+            }
+            Mood::Pensa => {
+                for (l, dx) in self.waves.iter().zip([34.0, -34.0]) {
+                    self.sway(&l.visual, h!("Offset.X"), -OVER * k, dx * k)?;
                 }
             }
             Mood::Hello => {

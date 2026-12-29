@@ -95,6 +95,8 @@ pub enum Menu {
     File(String),
     Bar,
     Power,
+    /// The tools of Windows, then the ways to turn it off.
+    Tools,
     /// The languages to choose from.
     Language,
     Stash(u64),
@@ -155,6 +157,8 @@ pub enum Field {
     Clips,
     /// The search on YouTube.
     Tube,
+    /// What the companion is asked.
+    Chiedi,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -163,6 +167,8 @@ pub enum Slide {
     Brightness(isize),
     App(String),
     Seek,
+    /// The letters at the side of «All apps».
+    Letters,
     Tint,
     IconSize,
     /// The size of a card of the left panel.
@@ -228,6 +234,14 @@ pub enum Act {
     TimerMore(i64),
     TimerStop,
     Tab(Tab),
+    /// Open or close what is under an event.
+    Event(String),
+    /// Open or close the box that takes a new event as a phrase.
+    Phrase,
+    SkyDay(usize),
+    Hour(u8),
+    WeekView(bool),
+    SaveWeek,
     /// Copy it and put it where the user was writing.
     Paste(u64),
     StashCopy(u64),
@@ -253,6 +267,7 @@ pub enum Act {
     Quiet(usize),
     /// No more of this proposal of the companion today.
     NotNow(String),
+    Comp(crate::compagno::Cosa),
     /// Show its month.
     Day(Date),
     /// Its events, or no longer.
@@ -282,6 +297,18 @@ pub enum Act {
     Bluetooth(bool),
     Connect(String, bool),
     Disconnect,
+    /// Show the words of the song instead of what comes next.
+    Words(bool),
+    /// The yes or no to asking lrclib.net for them.
+    Lyrics(bool),
+    /// Take the song to this many milliseconds.
+    SeekTo(u32),
+    /// Let go of what can be pulled out, by its number.
+    Eject(u32),
+    /// Connect or let go what makes sound over Bluetooth.
+    Headset(u128, bool),
+    /// Start the speed test, or stop it.
+    Speed(bool),
     Output(String),
     Mixer,
     Mute,
@@ -483,6 +510,10 @@ pub enum Pill {
     Media,
     /// When it starts, and its title.
     Next(i64, String),
+    /// The companion has put two things together, see `idea::Idea::forte`.
+    Punto,
+    /// Something is being recorded.
+    Ciak,
     /// The disk of Windows is nearly full.
     Disk,
     Idle,
@@ -512,7 +543,12 @@ pub struct State {
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
+    /// The words read in pictures, by path, and the pictures that are being looked at. Empty: no words, or not yet.
+    pub texts: HashMap<String, String>,
+    pub to_read: RefCell<HashSet<String>>,
 
+    /// The sea and the sun of the volume while their page is open; without it they stand still where they are set.
+    pub tide: Option<crate::tide::Look>,
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
@@ -549,6 +585,15 @@ pub struct State {
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
+    /// How far programs are with copies and downloads, by window.
+    pub progress: HashMap<isize, os::tray::Progress>,
+    pub words: crate::words::Words,
+    /// Processor and memory of the last minute, gathered while their card is open.
+    pub minute: VecDeque<(Instant, f32, f32)>,
+    pub drives: Vec<os::drives::Drive>,
+    /// Those asked to let go: by number, and whether they have, once known.
+    pub ejected: Vec<(u32, Option<bool>)>,
+    pub speed: crate::speed::Speed,
     pub top: Vec<os::stats::Process>,
 
     pub notes: Vec<os::notify::Note>,
@@ -570,6 +615,7 @@ pub struct State {
     pub why: Option<usize>,
     /// Which of the greetings it is; it goes on with every opening.
     pub hello: usize,
+    pub comp: crate::compagno::Compagno,
     pub tray: Vec<os::tray::Icon>,
     /// The programs of these icons, once somebody wants to know.
     pub behind: Vec<Option<os::behind::Behind>>,
@@ -599,6 +645,12 @@ pub struct State {
     pub day: Date,
     /// The day whose events are listed, instead of what comes next.
     pub picked: Option<Date>,
+    /// The event or the box for a new one that is open, and what else fades by a spring.
+    pub unfold: crate::unfold::Unfold,
+    /// The day of the week whose hours the weather shows; 0 is the next hours.
+    pub sky_day: usize,
+    /// The jump to a letter in «All apps».
+    pub az: crate::views::az::Az,
     /// When all notifications go, unless somebody thinks again.
     pub clearing: Option<Instant>,
     /// Programs with all of their notifications on show.
@@ -629,6 +681,11 @@ pub struct State {
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
     pub screen_day: i64,
+    /// The hour of that day the sun stands on; none is the fullest one.
+    pub hour: Option<u8>,
+    /// The week instead of the day, and whether its picture was saved.
+    pub week_view: bool,
+    pub saved: Option<bool>,
     pub wifi_ask: Option<String>,
     pub switch: Vec<isize>,
     pub monitor: isize,
@@ -662,6 +719,9 @@ impl State {
             shortcuts: vec![],
             icons: Default::default(),
             wanted: Default::default(),
+            texts: Default::default(),
+            to_read: Default::default(),
+            tide: None,
             track: None,
             players: vec![],
             cover: None,
@@ -689,6 +749,12 @@ impl State {
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
+            progress: Default::default(),
+            words: Default::default(),
+            minute: Default::default(),
+            drives: Default::default(),
+            ejected: Default::default(),
+            speed: Default::default(),
             top: vec![],
             notes: vec![],
             badges: vec![],
@@ -702,6 +768,7 @@ impl State {
             told: vec![],
             why: None,
             hello: (now / 60) as usize,
+            comp: Default::default(),
             tray: vec![],
             behind: vec![],
             weather: None,
@@ -722,6 +789,9 @@ impl State {
             timer: None,
             tab: Tab::Day,
             picked: None,
+            unfold: Default::default(),
+            sky_day: 0,
+            az: Default::default(),
             clearing: None,
             unfolded: Default::default(),
             who: Default::default(),
@@ -745,6 +815,9 @@ impl State {
             sort: Sort::All,
             selected: 0,
             screen_day: 0,
+            hour: None,
+            week_view: false,
+            saved: None,
             wifi_ask: None,
             switch: vec![],
             monitor: 0,
@@ -861,10 +934,14 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if self.comp.ciak.is_some() {
+            Pill::Ciak
         } else if self.timer.is_some() {
             Pill::Timer
         } else if let Some((start, title)) = self.next_event().filter(|_| self.cfg.alerts.events) {
             Pill::Next(start, title.into())
+        } else if self.comp.forte.is_some() {
+            Pill::Punto
         } else if self.disk_news() {
             Pill::Disk
         } else if !self.cfg.bar.live {
@@ -889,7 +966,7 @@ impl State {
     }
     /// The timer goes on beside whatever else the pill has to say.
     pub fn second_timer(&self) -> Option<&Timer> {
-        self.timer.as_ref().filter(|_| matches!(self.pill(), Pill::Toast | Pill::Shot | Pill::Code))
+        self.timer.as_ref().filter(|_| matches!(self.pill(), Pill::Toast | Pill::Shot | Pill::Code | Pill::Ciak))
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {

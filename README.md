@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/FedeTaiola/swoon/releases/latest/download/swoon.exe"><img src="docs/immagini/scarica.svg" height="52" alt="Scarica per Windows 11"></a><br>
-  <sub>Un file da 5,5 MB · gratis · codice aperto · nessun account</sub>
+  <sub>Un file da 6 MB · gratis · codice aperto · nessun account</sub>
 </p>
 
 <p align="center">
@@ -165,6 +165,10 @@ Nessuna statistica, nessun account, nessun server nostro. Dal PC esce solo quest
 | Pagina di prova di Microsoft, Google di riserva | niente di tuo: serve a sapere se internet funziona | ogni pochi secondi |
 | Google Calendar, Spotify | la richiesta dei tuoi dati | solo se li colleghi |
 | Claude Code | la domanda sui consumi | aprendo Start, se è installato |
+| Claude Code | la tua domanda, il documento o il testo copiato | solo dopo che hai detto sì, ogni volta |
+| speed.cloudflare.com | dati di prova, niente di tuo | solo se premi «Prova velocità» |
+| lrclib.net | titolo e artista del brano | solo se accendi le parole della musica |
+| Riconoscimento vocale di Windows | la tua voce | solo se premi il microfono del companion |
 
 Il link del calendario e il permesso di Spotify sono cifrati per il tuo utente di Windows. Gli appunti restano in una cartella sul PC, si possono spegnere e saltano quello che i gestori di password segnano come privato.
 
