@@ -2,7 +2,7 @@
 
 **Il nome:** dal 28/12/2026 il progetto si chiama Swoon. `codice/` è la versione di prima e resta «Trova» in programma, cartelle e file; `trova2/` è la 2.0, programma `swoon.exe`. I dati restano in `%APPDATA%\Trova` per tutte e due: non spostarli, si perderebbero foto e collegamenti.
 
-Trova sostituisce il tasto Windows e aggiunge due pannelli e una barra su Windows 11. Cosa fa per chi la usa lo dice `codice/README.md` (Swoon: `README.md`); qui c'è quello che serve per modificarlo.
+Trova sostituisce il tasto Windows e aggiunge due pannelli e una barra su Windows 11. Cosa fa per chi la usa lo dice `codice/README.md` (Swoon: `docs/pubblico/README.md`, che nel repo pubblico è `README.md`); qui c'è quello che serve per modificarlo.
 
 La persona con cui parli può non essere un programmatore: parole semplici, i comandi li esegui tu, e dille prima cosa cambierà sullo schermo.
 
