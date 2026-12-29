@@ -1,0 +1,74 @@
+<!doctype html><meta charset="utf-8">
+<!-- La testata del README. Idea e composizione dal banner di smooth (film/src/banner.py, fursonek, GPL-3.0): il nome, la barra vera
+sotto, tre sfondi che si aprono uno sull'altro dalla pillola. Il mare, il sole e il tema che cambia sono nostri. La gira testata.py. -->
+<style>
+@font-face{font-family:P;src:url(../../crates/compose/res/Poppins-Regular.ttf)}
+@font-face{font-family:P;font-weight:700;src:url(../../crates/compose/res/Poppins-Bold.ttf)}
+*{box-sizing:border-box}body{margin:0;overflow:hidden;background:#000;font-family:P}
+.s,.s>svg{position:absolute;left:0;top:0;width:1440px;height:480px;overflow:hidden}
+.n{position:absolute;left:0;width:1440px;top:62px;display:flex;justify-content:center;align-items:center;gap:26px;color:#fff;font:700 116px/1 P;letter-spacing:-3px;text-shadow:0 6px 34px #0a133066}
+.n svg{width:112px;height:112px;filter:drop-shadow(0 8px 22px #0a133059)}
+.m{position:absolute;left:0;width:1440px;top:196px;text-align:center;color:#fff;font:400 26px/1 P;text-shadow:0 2px 14px #0a133088}
+.g{position:absolute;height:40px;overflow:hidden;backdrop-filter:blur(18px) saturate(1.5);box-shadow:0 8px 26px #0a133055}
+.g:after{content:"";position:absolute;inset:0;border-radius:inherit;border:1px solid var(--rim)}
+.g img{position:absolute}
+.onda{position:absolute;width:3.2px;border-radius:2px}
+#anello{position:absolute;left:0;top:0;width:1440px;height:480px;overflow:visible}
+</style><body><script>
+const Q=new URLSearchParams(location.search),L=9,P=L/3,W=1440,H=480,Y=H-14-40
+const T=2*Math.PI,cl=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),liscio=u=>(u=cl(u),u*u*(3-2*u))
+// La molla dei pannelli di Swoon, da crates/motion.
+const molla=(t,w=15,z=.78)=>{if(t<=0)return 0;const d=w*Math.sqrt(1-z*z),e=Math.exp(-z*w*t);return 1-e*(Math.cos(d*t)+z*w/d*Math.sin(d*t))}
+const SCENE=[
+ {tema:'mattina',cielo:['#3E9FF0','#8FD0FA'],onde:['#4CC2FF','#2B95EE','#0A5FC0'],sole:[1130,120,54],alone:'#FFFFFF',forza:.42,voce:'pill-toast'},
+ {tema:'sera',cielo:['#24458F','#E48038'],onde:['#3A6CC8','#24458F','#152A63'],sole:[1130,236,66],voce:'pill-music'},
+ {tema:'notte',cielo:['#0A1330','#24458F'],onde:['#0A5FC0','#0A4C9E','#152A63'],sole:[1130,128,40],alone:'#8FD0FA',forza:.34,voce:'pill-volume',stelle:1}]
+const el=(p,t,c)=>{const e=document.createElement(t);if(c)e.className=c;p.append(e);return e}
+let J={},tutte=[]
+const onda=(y,a,k,f,t)=>{let d=`M0 ${H}`;for(let x=0;x<=W;x+=8)d+=`L${x} ${(y+a*Math.sin(x/W*T*k+f+T*t/L*(k>1.5?-1:1))+a*.38*Math.sin(x/W*T*k*2+f*2+T*t/L*2)).toFixed(2)}`;return d+`L${W} ${H}Z`}
+function pezzo(s,tema,nome,x){const v=J[tema][nome],g=el(s,'div','g'),i=el(g,'img'),p=J[tema].palette,c=q=>`rgba(${q.slice(0,3).map(v=>v*255)},${q[3]})`
+ const [,,w,h]=v.at;Object.assign(g.style,{left:x+'px',top:Y+'px',width:w+'px',borderRadius:'8px',background:`linear-gradient(${c(p.top)},${c(p.bottom)})`});g.style.setProperty('--rim',c(p.rim))
+ i.src=`${Q.get('strati')}/${tema}/${v.file}`;i.style.cssText=`left:0;top:0;width:${w}px;height:${h}px`
+ for(const q of v.sprites){const m=el(g,'img');m.src=`${Q.get('strati')}/${tema}/${q.file}`;const[a,b,c,d]=q.at;m.style.cssText=`left:${a}px;top:${b}px;width:${c}px;height:${d}px`}
+ return g}
+function scena(n,k){const S=SCENE[n],tema=S.tema,s=el(document.body,'div','s'),R=J[tema]
+ const stelle=S.stelle?[...Array(34)].map((_,i)=>{const x=(i*397.3)%W,y=(i*83.7)%230;return`<circle cx="${x}" cy="${y}" r="${1+i%3*.5}" fill="#fff"/>`}).join(''):''
+ const [sx,sy,r]=S.sole
+ s.innerHTML=`<svg viewBox="0 0 ${W} ${H}"><defs><linearGradient id="c${n}" x2="0" y2="1"><stop stop-color="${S.cielo[0]}"/><stop offset=".72" stop-color="${S.cielo[1]}"/></linearGradient>
+ <radialGradient id="a${n}"><stop stop-color="${S.alone||'#FEC279'}" stop-opacity="${S.forza||.6}"/><stop offset="1" stop-color="${S.alone||'#FEC279'}" stop-opacity="0"/></radialGradient>
+ <linearGradient id="s${n}" x2="0" y2="1"><stop stop-color="${S.stelle?'#F6F6F8':'#FEC279'}"/><stop offset="1" stop-color="${S.stelle?'#C9DDF2':'#FCAD51'}"/></linearGradient>
+ ${S.onde.map((o,i)=>`<linearGradient id="o${n}${i}" x2="0" y2="1"><stop stop-color="${o}"/><stop offset="1" stop-color="color-mix(in srgb,${o} 72%,#0A1330)"/></linearGradient>`).join('')}</defs>
+ <rect width="${W}" height="${H}" fill="url(#c${n})"/><g class="st">${stelle}</g><g class="so"><circle cx="${sx}" cy="${sy}" r="${r*3.4}" fill="url(#a${n})"/><circle cx="${sx}" cy="${sy}" r="${r}" fill="url(#s${n})"/></g>
+ ${[0,1,2].map(i=>`<path fill="url(#o${n}${i})"/>`).join('')}</svg>
+ <div class="n"><svg viewBox="0 0 100 100"><defs><clipPath id="t${n}"><circle cx="50" cy="50" r="50"/></clipPath></defs><g clip-path="url(#t${n})"><rect width="100" height="100" fill="#152A63"/><circle class="ss" cx="63" cy="34" r="15" fill="#FCAD51"/><path class="u1" fill="#4CC2FF"/><path class="u2" fill="#fff"/></g></svg><span>Swoon</span></div><div class="m">Windows 11, ma vivo.</div>`
+ pezzo(s,tema,'bar/status',8);const A=(W-394)/2;pezzo(s,tema,'bar/apps',A);pezzo(s,tema,'bar/clock',W-8-R['bar/clock'].at[2])
+ // Il companion: a riposo è il mare rotondo, poi si apre verso sinistra.
+ const g=pezzo(s,tema,'bar/pill',0),riposo=[...g.children],voci=(S.voce=='pill-volume'?VOL.map(v=>'pill-volume:'+v):[S.voce]).map(v=>{const o=el(g,'img'),q=R[v];o.src=`${Q.get('strati')}/${tema}/${q.file}`;o.style.cssText=`right:0;top:0;width:${q.at[2]}px;height:${q.at[3]}px;opacity:0`;return o})
+ const larga=R[S.voce=='pill-volume'?'pill-volume:'+VOL[0]:S.voce].at[2],wv=S.voce=='pill-music'&&R[S.voce].wave,barre=wv?[0,1,2,3,4].map(()=>el(g,'div','onda')):[]
+ g.style.borderRadius='20px'
+ const d=(t,u)=>{ // t: nel giro, u: nella scena
+  s.querySelectorAll(':scope>svg>path').forEach((p,i)=>p.setAttribute('d',onda(300+i*46,[26,22,16][i],[1.1,1.7,1.3][i],[.4,2.6,4.4][i]+n*.9,t)))
+  s.querySelector('.so').setAttribute('transform',`translate(0 ${-10*Math.sin(T*t/L)+90*(1-molla(u-.02,6,.7))})`)
+  s.querySelectorAll('.st circle').forEach((c,i)=>c.setAttribute('opacity',(.45+.4*Math.sin(T*t/L*(2+i%3)+i)).toFixed(3)))
+  s.querySelector('.u1').setAttribute('d',piccola(56,7,0,t));s.querySelector('.u2').setAttribute('d',piccola(74,6,2.4,t))
+  s.querySelector('.ss').setAttribute('cy',34+3*Math.sin(T*t/L*3))
+  const a=molla(u-.62)*(u<P-.5?1:1)-(u>P-.5?molla(u-(P-.5),19,.98):0),w=40+(larga-40)*a
+  g.style.width=w+'px';g.style.left=(A-6-w)+'px'
+  const mostra=liscio((u-.72)/.2)*(1-liscio((u-(P-.5))/.14))
+  riposo.forEach(o=>o.style.opacity=1-liscio((u-.62)/.14)+liscio((u-(P-.34))/.2))
+  const j=voci.length>1?Math.round(liscio((u-1.05)/1.15)*(voci.length-1)):0
+  voci.forEach((o,i)=>o.style.opacity=i==j?mostra:0)
+  barre.forEach((b,i)=>{const[x,y,ww,hh]=wv.at,al=hh*(.52+.28*Math.sin(T*t*(1.67+.33*i)+i*1.9)+.18*Math.sin(T*t*(3-.33*i)+i)),c=wv.colour;Object.assign(b.style,{right:(larga-x-(i+.5)*ww/5-1.6)+'px',top:y+(hh-al)/2+'px',height:al+'px',opacity:mostra,background:`rgb(${c.slice(0,3).map(v=>v*255)})`})})
+ }
+ return{s,d}}
+const piccola=(y,a,f,t)=>{let d='M0 100';for(let x=0;x<=100;x+=4)d+=`L${x} ${(y+a*Math.sin(x/100*T*.9+f+T*t/L*3)).toFixed(2)}`;return d+'L100 100Z'}
+const VOL=[...Array(15)].map((_,i)=>'0.'+(30+3*i))
+window.pronta=(async()=>{for(const t of['mattina','sera','notte'])J[t]=await(await fetch(`${Q.get('strati')}/${t}/layers.json`)).json()
+ tutte=SCENE.map((_,n)=>scena(n))
+ document.body.insertAdjacentHTML('beforeend',`<svg id="anello" viewBox="0 0 ${W} ${H}"><defs><filter id="f" filterUnits="userSpaceOnUse" x="-100" y="-100" width="${W+200}" height="${H+200}"><feGaussianBlur stdDeviation="14"/></filter></defs><circle fill="none" stroke="#FEC279" filter="url(#f)"/><circle fill="none" stroke="#fff"/></svg>`)
+ await document.fonts.load('700 20px P');await document.fonts.load('20px P');await Promise.all([...document.images].map(i=>i.decode()))})()
+window.disegna=t=>{t%=L;const n=Math.floor(t/P),u=t-n*P,D=1.15,v=cl(u/D),prima=(n+2)%3,cx=(W-394)/2-6-20,cy=Y+20,R=1330*v*v*(3-2*v)
+ tutte.forEach((o,i)=>{const su=i==n,giu=i==prima&&v<1;o.s.style.display=su||giu?'block':'none';o.s.style.zIndex=su?2:1;if(su)o.s.style.clipPath=v<1?`circle(${R}px at ${cx}px ${cy}px)`:'none';else o.s.style.clipPath='none'
+  if(su)o.d(t,u);if(giu)o.d(t,P+u)})
+ const a=document.getElementById('anello');a.style.zIndex=3;a.style.opacity=v<1?(1-v)**.8:0;const[c1,c2]=a.querySelectorAll('circle');for(const c of[c1,c2]){c.setAttribute('cx',cx);c.setAttribute('cy',cy);c.setAttribute('r',R)}c1.setAttribute('stroke-width',46);c2.setAttribute('stroke-width',3)}
+</script>

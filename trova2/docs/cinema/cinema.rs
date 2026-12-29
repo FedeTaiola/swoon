@@ -42,6 +42,9 @@ struct Film {
     /// The box of the speed test, and its needle.
     dial: Option<(Animated, Animated)>,
     tide: Option<crate::tide::Tide>,
+    /// The sea behind it all, which never stands still, and its three colours.
+    mare: Layer,
+    onde: Vec<Color>,
     pool: Direct3D11CaptureFramePool,
     dev: ID3D11Device,
     dc: ID3D11DeviceContext,
@@ -142,7 +145,8 @@ impl Film {
         if let Some((a, b, t, ms)) = self.volume {
             let t = (t.elapsed().as_secs_f32() * 1000.0 / ms).min(1.0);
             self.st.sound.volume = a + (b - a) * (t * t * (3.0 - 2.0 * t));
-            self.dirty |= topic::SOUND;
+            // As in `input.rs`: on its own page only the sea moves.
+            self.dirty |= if self.tide.is_some() { topic::TIDE } else { topic::SOUND };
             if t >= 1.0 {
                 self.volume = None;
             }
@@ -155,7 +159,7 @@ impl Film {
             (self.st.speed.height, self.st.speed.needle) = (h.value(now), needle.value(now));
             self.dirty |= topic::VIEW;
             if self.st.speed.reading.is_none() && h.settled(now) {
-                (self.dial, self.st.speed.last) = (None, None);
+                self.dial = None;
             }
         }
         if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Sound))) {
@@ -183,6 +187,9 @@ impl Film {
         }
         self.point();
         self.o.tick(now);
+        if now >= self.next {
+            self.sea()?;
+        }
         if now >= self.next {
             // A frame that comes late stands for those it has missed: time in the film is the time there was.
             let mut n = 0;
@@ -230,6 +237,28 @@ impl Film {
         }
         std::thread::sleep(Duration::from_millis(2));
         Ok(())
+    }
+    /// Three waves as in `docs/immagini.py`, on their way.
+    fn sea(&self) -> Result<()> {
+        let (w, h, t) = (self.size.0 as f32, self.size.1 as f32, self.began.elapsed().as_secs_f32());
+        // Half the pixels are enough for something so large and calm, and no frame is lost.
+        self.mare.stretch()?;
+        self.mare.paint(w, h, 0.5, |p| {
+            for (n, col) in self.onde.iter().enumerate() {
+                let i = n as f32;
+                let top = h * (0.5 + 0.16 * i);
+                let go = t * [0.32, -0.42, 0.52][n];
+                let mut d = format!("M0,{h}");
+                for s in 0..=120 {
+                    let x = s as f32 / 120.0;
+                    d += &format!(" L{:.1},{:.2}", x * w, top + h * 0.075 * (x * (5.2 + i) + 1.9 * i + go).sin() + h * 0.026 * (x * 11.0 + i - go * 1.4).sin());
+                }
+                d += &format!(" L{w},{h} Z");
+                let r = rect(0.0, top - h * 0.12, w, h * 0.62 - h * 0.16 * i);
+                p.inside_path(p.area(), &d, || p.fill_gradient(r, 0.0, &[(0.0, col.mix(Color::parse("#4CC2FF").unwrap(), 0.16)), (1.0, col.mix(Color::BLACK, 0.28))], false));
+            }
+        })?;
+        self.mare.visual.SetSize(Vector2 { X: w, Y: h })
     }
     fn wait(&mut self, ms: u64) -> Result<()> {
         let t = Instant::now();
@@ -317,7 +346,20 @@ impl Film {
                 "click" => self.click()?,
                 "light" => {
                     let v: f32 = w[1].parse().unwrap();
+                    let was = self.st.screens[0].level;
+                    let (ms, dy): (f32, f32) = (w[2].parse().unwrap(), w[3].parse().unwrap());
+                    let (x, y) = self.at();
+                    self.down = true;
+                    self.glide = Some(((x, y), (x, y + dy), Instant::now(), ms));
+                    let t = Instant::now();
+                    while t.elapsed().as_secs_f32() * 1000.0 < ms {
+                        let k = t.elapsed().as_secs_f32() * 1000.0 / ms;
+                        self.st.screens.iter_mut().for_each(|s| s.level = was + (v - was) * k * k * (3.0 - 2.0 * k));
+                        self.dirty |= topic::TIDE;
+                        self.step()?;
+                    }
                     self.st.screens.iter_mut().for_each(|s| s.level = v);
+                    self.down = false;
                 }
                 "volume" => {
                     let ms: f32 = w[2].parse().unwrap();
@@ -326,7 +368,7 @@ impl Film {
                     let (x, y) = self.at();
                     // The knob stays under the pointer.
                     let dx: f32 = w.get(3).map_or(0.0, |d| d.parse().unwrap());
-                    self.glide = Some(((x, y), (x + dx, y), Instant::now(), ms));
+                    self.glide = Some(((x, y), (x + dx, y + w.get(4).map_or(0.0, |d| d.parse::<f32>().unwrap())), Instant::now(), ms));
                     self.wait(ms as u64 + 30)?;
                     self.down = false;
                 }
@@ -464,7 +506,8 @@ fn cinema() -> Result<()> {
     let k: f32 = env("SCALE").and_then(|s| s.parse().ok()).unwrap_or(1.25);
     let full = os::image::load(&wall, 4096).unwrap();
     let (w, h) = (full.w, full.h);
-    let mut small = os::image::load(&wall, w / 8).unwrap();
+    let onde: Vec<Color> = env("ONDE").unwrap().split(',').map(|c| Color::parse(&format!("#{c}")).unwrap()).collect();
+    let mut small = os::image::load(&env("VETRO").unwrap(), w / 8).unwrap();
     small.blur(9);
     let small = Bitmap::new(small.w, small.h, small.bgra);
     let mut icons: std::collections::HashMap<String, Option<Rc<Bitmap>>> = Default::default();
@@ -508,6 +551,8 @@ fn cinema() -> Result<()> {
         behind.SetSize(Vector2 { X: w as f32, Y: h as f32 })?;
         behind.SetBrush(back.brush())?;
         root.Children()?.InsertAtBottom(&behind)?;
+        let mare = gfx.layer()?;
+        root.Children()?.InsertAbove(&mare.visual, &behind)?;
         let parent = o.bars.Parent()?;
         for v in [&o.bars, &o.panels] {
             parent.Children()?.Remove(v)?;
@@ -528,7 +573,7 @@ fn cinema() -> Result<()> {
             st, o, motion, pool, dev, dc,
             shown: Shown::default(),
             dirty: topic::ALL,
-            glide: None, hover: None, down: false, deck: None, from: None, volume: None, dial: None, tide: None,
+            glide: None, hover: None, down: false, deck: None, from: None, volume: None, dial: None, tide: None, mare, onde: onde.clone(),
             pix: vec![], size: (w, h), next: now, out: None, late: 0, most: 0, track: vec![], began: now,
         };
         if let Some(n) = env("OPEN") {

@@ -37,6 +37,12 @@ def tondo(w, h, r):
     m = Image.new('L', (w * 4, h * 4)); ImageDraw.Draw(m).rounded_rectangle((0, 0, w * 4 - 1, h * 4 - 1), r * 4, fill=255)
     return m.resize((w, h), Image.LANCZOS)
 
+def giro(fr, n=12):
+    """La fine si scioglie nell'inizio: ripartendo non si vede lo stacco."""
+    fr = list(fr); testa = fr[:n]
+    for i in range(n): fr[len(fr) - n + i] = Image.blend(fr[len(fr) - n + i].convert('RGBA'), testa[i].convert('RGBA'), (i + 1) / (n + 1))
+    return fr[n:]
+
 def inquadra(nome, cam, w, h, raggio=0, puntatore=True):
     """I fotogrammi pronti, uno alla volta."""
     segue = json.loads((C / f'{nome}.mkv.json').read_text())
@@ -58,7 +64,7 @@ def inquadra(nome, cam, w, h, raggio=0, puntatore=True):
 
 def salva(fotogrammi, uscita, fps=30, q=74, ogni=1, ferma=0):
     p = None; n = 0
-    for i, im in enumerate(fotogrammi):
+    for i, im in enumerate(giro(fotogrammi)):
         if i % ogni: continue
         im = im.convert('RGBA')
         if i == ferma: im.save(OUT / (Path(uscita).stem + '-ferma.webp'), quality=84, method=6)
@@ -81,22 +87,19 @@ def affianca(gruppi, w, h, posti):
         for im, dove in zip(ult, posti): q.paste(im, dove)
         yield q
 
-def eroe():
-    w, h = 1280, 800
-    cam = Camera([(.4, 1.2, .5, .8, 1.5), (5.4, 1.2, .5, .5, 1)], w, h)
-    salva(inquadra('eroe', cam, w, h, 22), 'swoon.webp', ferma=105)
+# Dall'isola di sinistra a quella di destra, escluse: nessuna resta tagliata.
+CENTRO = lambda w, h: Camera([(-1, .1, .5, 1, 1.4755)], w, h)
 def companion():
     w, h = 1200, 560
-    cam = Camera([(-1, .1, .27, 1, 2.5), (7.6, 1.0, .42, 1, 1.5), (11.4, 1.2, .27, 1, 2.5)], w, h)
-    salva(inquadra('companion', cam, w, h, 22), 'companion.webp', q=78, ferma=290)
+    salva(inquadra('companion', CENTRO(w, h), w, h, 22), 'companion.webp', q=78, ferma=230)
 def pannello():
-    w, h = 400, 774
-    salva(affianca([inquadra(n, Camera([(-1, .1, 0, .5, 1)], w, h), w, h, 18) for n in ('apre', 'rete', 'misure')], 1240, h, [(0, 0), (420, 0), (840, 0)]), 'pannello.webp', ferma=100)
+    w, h = 400, 744
+    salva(affianca([inquadra(n, Camera([(-1, .1, 0, .5, 1)], w, h), w, h, 18) for n in ('apre', 'rete', 'misure')], 1240, h, [(0, 0), (420, 0), (840, 0)]), 'pannello.webp', ferma=130)
 def cerca():
-    w, h = 1200, 800
-    salva(inquadra('cerca', Camera([(-1, .1, .5, 1, 1.4)], w, h), w, h, 22), 'cerca.webp', ferma=110)
+    w, h = 1200, 688
+    salva(inquadra('cerca', CENTRO(w, h), w, h, 22), 'cerca.webp', ferma=100)
 def giornata():
-    a = inquadra('copia', Camera([(-1, .1, .5, 1, 1.07)], 840, 720), 840, 720, 20, False)
+    a = inquadra('copia', Camera([(-1, .1, .5, 0, 1.07)], 840, 720), 840, 720, 20, False)
     b = inquadra('giorno', Camera([(-1, .1, 1, .5, 1)], 380, 720), 380, 720, 20)
     salva(affianca([a, b], 1240, 720, [(0, 0), (860, 0)]), 'giornata.webp', ferma=150)
 def umori():
@@ -109,4 +112,4 @@ def umori():
                 im = f.resize((240, 240), Image.LANCZOS, (i * w + 1, 1, (i + 1) * w - 1, w - 1)).convert('RGBA'); im.putalpha(m); yield im
         salva(g(), f'companion-{n}.webp', q=82, ferma=80)
 if __name__ == '__main__':
-    for n in sys.argv[1:] or ['eroe', 'companion', 'pannello', 'cerca', 'giornata', 'umori']: globals()[n]()
+    for n in sys.argv[1:] or ['companion', 'pannello', 'cerca', 'giornata', 'umori']: globals()[n]()

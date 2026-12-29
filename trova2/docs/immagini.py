@@ -21,7 +21,7 @@ def sfumatura(a, b, w, h, fine=1.0):
     return im.resize((w, h), Image.BICUBIC)
 
 
-def sfondo(nome, w, h, sole=.74):
+def sfondo(nome, w, h, sole=.74, mare=True):
     """Il mare di Swoon: cielo, sole con il suo alone, tre onde con la cresta chiara."""
     alto, basso, onde = MOMENTI[nome]
     im = sfumatura(rgb(alto), rgb(basso), w, h, .74)
@@ -36,7 +36,7 @@ def sfondo(nome, w, h, sole=.74):
     luce = Image.new('RGB', (w, h), rgb('FCAD51'))
     luce.paste(sfumatura(rgb('FEC279'), rgb('FCAD51'), w, round(2 * r)), (0, round(cy - r)))
     im.paste(luce, (0, 0), disco.resize((w, h), Image.LANCZOS))
-    for n, col in enumerate(onde):
+    for n, col in enumerate(onde if mare else []):
         cima = h * (.5 + .16 * n)
         y = lambda x: cima + h * .085 * math.sin(x / w * (5.2 + n) + 1.9 * n) + h * .03 * math.sin(x / w * 11 + n)
         punti = [(x * 2, y(x) * 2) for x in range(0, w + 5, 4)]

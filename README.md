@@ -1,13 +1,13 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/immagini/testata-notte.svg">
-    <img src="docs/immagini/testata-giorno.svg" width="100%" alt="Swoon. Windows 11, ma vivo.">
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/testata-ferma.webp">
+    <img src="docs/immagini/testata.webp" width="100%" alt="Swoon. Windows 11, ma vivo. Il mare passa dalla mattina alla sera alla notte, e sulla barra il companion mostra un messaggio, la musica, il volume">
   </picture>
 </p>
 
 <p align="center">
-  Al posto della barra, di Start e dei pannelli di Windows 11: tre isole di vetro,<br>
-  una ricerca che trova tutto e un piccolo mare che ti avvisa al momento giusto.
+  Una barra di vetro, uno Start che trova tutto, due pannelli e un piccolo mare che ti avvisa al momento giusto.<br>
+  Prende il posto della barra di Windows 11. Se la togli, torna tutto com'era.
 </p>
 
 <p align="center">
@@ -16,22 +16,14 @@
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/swoon-ferma.webp">
-    <img src="docs/immagini/swoon.webp" width="100%" alt="Swoon in funzione: le icone crescono sotto il mouse, Start cerca un file, si aprono il pannello del PC e quello della giornata">
-  </picture>
+  <a href="#il-companion">Companion</a> · <a href="#il-pc-in-una-colonna">Il PC</a> · <a href="#premi-windows-e-scrivi">Ricerca</a> · <a href="#la-giornata-e-quello-che-hai-copiato">Giornata</a> · <a href="#provarla-non-è-un-rischio">Sicurezza</a> · <a href="#averla">Averla</a> · <a href="#privacy">Privacy</a> · <a href="trova2/GUIDA.md">Tutto quello che sa fare</a>
 </p>
-
-<p align="center"><sub>È il programma vero, ripreso mentre gira. I dati sono inventati; zoom e puntatore li abbiamo aggiunti dopo.</sub></p>
 
 <br>
 
-<h2 align="center">Ti presento il companion</h2>
+## Il companion
 
-<p align="center">
-  Un sole e due onde, accanto al tasto Windows.<br>
-  Quasi sempre sta zitto. Quando parla, dice <b>una cosa sola</b>, e ti dà il pulsante per farla.
-</p>
+Un sole e due onde, accanto al tasto Windows. Quasi sempre sta zitto. Quando parla dice **una cosa sola**, e ti dà il pulsante per farla.
 
 <p align="center">
   <picture>
@@ -59,97 +51,95 @@
   </tr>
 </table>
 
-- **Ti avvisa in tempo.** Un evento che sta per iniziare, il disco quasi pieno, una pausa dopo troppe ore di fila.
-- **Ti fa ripartire.** Ti riapre il lavoro da cui avevi smesso.
-- **Prende i codici al volo.** Il codice di accesso arriva in una notifica: un clic ed è copiato.
-- **Sa farsi da parte.** «Non ora» la mette via fino a domani. Di ogni avviso puoi sapere perché è arrivato e come non sentirlo più.
+- **Prende i codici al volo.** Il codice arriva in una notifica: un clic ed è copiato.
+- **Ti avvisa in tempo.** Un impegno che inizia, la batteria che finisce prima, la pioggia quando esci.
+- **Gli chiedi le cose.** «Cosa ho domani?», «piove sabato?», «quanto spazio ho?». Scrivendo o a voce.
+- **Ricorda al momento giusto.** «Quando apro Word, salva una copia.»
+- **Sa farsi da parte.** «Non ora» lo mette via fino a domani.
 
-Lo apri con un clic o con <kbd>Win</kbd> + <kbd>C</kbd>. Segue regole scritte, non un'intelligenza artificiale: quello che nota resta sul tuo PC.
+Si apre con un clic o con <kbd>Win</kbd> + <kbd>C</kbd>. Quello che nota da solo segue regole scritte, non un'intelligenza artificiale, e resta sul tuo PC.
 
 <br>
 
-<h2 align="center">Il tuo PC, tutto in una colonna</h2>
+## Il PC in una colonna
 
-<p align="center">
-  Musica, rete, volume, luce, batteria, app in background.<br>
-  Un clic apre una card, un altro la richiude. Le misure le decidi tu, trascinando.
-</p>
+Il volume è un mare che sale. La luce è un sole che tramonta. Un clic apre una card, un altro la chiude, e le misure le decidi tu trascinando.
 
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/pannello-ferma.webp">
-    <img src="docs/immagini/pannello.webp" width="100%" alt="Tre riprese del pannello di sinistra: si apre volume e luce, si aprono musica e Wi-Fi, si trascina una card per ingrandirla">
+    <img src="docs/immagini/pannello.webp" width="100%" alt="Tre riprese del pannello di sinistra: si trascinano il mare del volume e il sole della luce, si prova la velocità della rete, si allarga la card della musica">
   </picture>
 </p>
 
-È alto quanto lo schermo, su qualsiasi schermo: le card si dividono lo spazio e, più ne hanno, più cose mostrano. Passaci sopra e si illuminano.
+Musica con le parole a tempo, Wi-Fi con la prova di velocità, Bluetooth con la carica di ogni dispositivo, volume app per app, batteria, dischi, app in background. <kbd>Win</kbd> + <kbd>A</kbd>.
 
 <br>
 
-<h2 align="center">Premi Windows e scrivi</h2>
+## Premi Windows e scrivi
 
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/cerca-ferma.webp">
-    <img src="docs/immagini/cerca.webp" width="100%" alt="La ricerca, in tema chiaro, trova un documento, fa un conto e cerca su YouTube">
+    <img src="docs/immagini/cerca.webp" width="100%" alt="La ricerca, in tema chiaro: trova un documento, fa un conto, calcola una data e salta fra le app con le lettere">
   </picture>
 </p>
 
 | Scrivi | Succede |
 |---|---|
-| `note` | trovi app, file, cartelle e impostazioni; quello che apri spesso sale in cima |
+| `note` | app, file, cartelle, finestre aperte, impostazioni; quello che apri spesso sale |
 | `ps` | capisce la sigla: Photoshop |
 | `pdf di ieri` | capisce la frase |
-| `1200*1,22` | fa il conto |
-| `yt lofi` | cerca su YouTube; `gh` su GitHub, `wiki` su Wikipedia |
+| `1200*1,22` · `oggi + 90` | fa il conto, anche con le date |
+| `timer 10` | parte il timer |
+| `yt lofi` · `wiki` · `maps` · `gh` | cerca lì |
 
-**Nelle finestre Salva e Apri** funziona allo stesso modo: premi Windows, cerchi la cartella e la finestra ci salta dentro.
+**Anche nelle finestre Salva e Apri:** premi Windows, cerchi la cartella e la finestra ci salta dentro.
 
 <br>
 
-<h2 align="center">La giornata a destra, gli appunti a portata di mano</h2>
+## La giornata e quello che hai copiato
 
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/giornata-ferma.webp">
-    <img src="docs/immagini/giornata.webp" width="100%" alt="Gli appunti con testi, colori e immagini, e il pannello della giornata con meteo, calendario ed eventi">
+    <img src="docs/immagini/giornata.webp" width="100%" alt="A sinistra gli appunti con un link, un testo, un colore e delle immagini; a destra il pannello della giornata con meteo, calendario ed eventi">
   </picture>
 </p>
 
-- **La giornata:** meteo, notifiche, un calendario che scorre a settimane con le feste italiane e i tuoi eventi di Google.
-- **Quello che hai copiato** (<kbd>Win</kbd> + <kbd>V</kbd>): testi, link, colori, file e immagini, che si vedono davvero. <kbd>Invio</kbd> incolla dove stavi scrivendo.
-- **Le schermate** aspettano qualche secondo nella barra: le trascini in una chat, oppure ci disegni sopra.
+- **Quello che hai copiato** (<kbd>Win</kbd> + <kbd>V</kbd>): testi, colori, file e immagini, che si vedono davvero. Un link diventa un codice QR per il telefono.
+- **La giornata:** meteo, calendario che scorre a settimane, i tuoi eventi di Google.
 - **Le notifiche** le decidi app per app: parla, solo il numerino, muta.
+- **Le schermate** aspettano qualche secondo nella barra: le trascini dove ti servono.
 
 <br>
 
-## Niente scatta
-
-In Swoon ogni cosa nasce da qualcos'altro: il pannello cresce dall'isola che lo apre, la card dal suo posto, la finestra del companion dal suo sole. Si muove tutto con le molle, che puoi interrompere a metà: clicchi, cambi idea, clicchi di nuovo, e il movimento riparte da dove si trova.
-
-A disegnare è il compositore di Windows, lo stesso delle sue finestre. Sotto non c'è un browser nascosto.
-
-| | |
-|---|---|
-| Memoria, appena accesa | **31 MB** |
-| Processore, da ferma | **0,1 %** |
-| Il programma | **un file da 5,5 MB**, in Rust |
-
-<sub>Misurati con la 0.9.0 su un portatile con Windows 11, poco dopo l'avvio. Con l'uso la memoria sale: fino a 58 MB in una versione precedente. Se in Windows hai spento le animazioni, sta tutto fermo.</sub>
-
 ## Provarla non è un rischio
 
-- Com'era la barra di Windows viene scritto **prima** di nasconderla.
-- Un secondo programma, minuscolo, fa la guardia: se Swoon si chiude o cade, rimette la barra di Windows.
-- Non tocca file di sistema, non entra negli altri programmi, non chiede l'amministratore.
-- Se tutto il resto fallisce: `swoon --restore`.
+- **La barra di Windows torna sempre.** Com'era viene scritto *prima* di nasconderla, e un secondo programma fa la guardia: se Swoon si chiude o cade, la rimette.
+- **Non tocca Windows.** Nessun file di sistema, nessun altro programma modificato, nessuna richiesta da amministratore.
+- **Se tutto il resto fallisce:** `swoon --restore`.
+
+| Quanto pesa | |
+|---|---|
+| Memoria, appena accesa | **26 MB** |
+| Processore, da ferma | **0,05 %** |
+| Il programma | **un file da 6 MB**, in Rust |
+
+<sub>Misurati con la 1.0.1 su un portatile con Windows 11, poco dopo l'avvio; con l'uso la memoria sale. A disegnare è il compositore di Windows: sotto non c'è un browser nascosto. Se in Windows hai spento le animazioni, sta tutto fermo.</sub>
 
 ## Averla
 
 1. Scarica [`swoon.exe`](https://github.com/FedeTaiola/swoon/releases/latest/download/swoon.exe). Serve Windows 11 x64.
 2. Doppio clic. Si copia fra i tuoi programmi e da lì in poi parte da sola con Windows.
 
-Il programma non è firmato: Windows può avvisarti («Ulteriori informazioni», poi «Esegui comunque»). Se è acceso *Controllo intelligente delle app* può bloccarla del tutto.
+**Windows può avvisarti,** perché il programma non è firmato: «Ulteriori informazioni», poi «Esegui comunque». Se è acceso *Controllo intelligente delle app* può bloccarla del tutto.
+
+**Vuoi essere sicuro che sia il file giusto?** Questo numero deve essere uguale allo `sha256` scritto accanto al file nella [pagina della versione](https://github.com/FedeTaiola/swoon/releases/latest):
+
+```
+Get-FileHash swoon.exe
+```
 
 **Una versione nuova** si installa allo stesso modo, sopra quella vecchia. **Per toglierla:** Impostazioni di Windows, *App installate*, Swoon.
 
@@ -238,7 +228,7 @@ target\release\swoon.exe --install    la installa
 | [`platform`](trova2/crates/platform) | finestre, audio, musica, notifiche, rete |
 | [`shell`](trova2/crates/shell) | il programma |
 
-Per modificarla con un agente AI basta aprire la cartella e chiedere in italiano semplice: [`AGENTS.md`](AGENTS.md) gli spiega il resto. Anche i filmati di questa pagina sono codice: [`trova2/docs/cinema`](trova2/docs/cinema).
+Per modificarla con un agente AI basta aprire la cartella e chiedere in italiano semplice: [`AGENTS.md`](AGENTS.md) gli spiega il resto. Anche i filmati di questa pagina sono codice: il programma vero, con dati inventati, ripreso fuori dallo schermo ([`trova2/docs/cinema`](trova2/docs/cinema)).
 
 </details>
 
@@ -246,7 +236,7 @@ Per modificarla con un agente AI basta aprire la cartella e chiedere in italiano
 
 Swoon è di **[Federico Taiola](https://github.com/FedeTaiola)**, studente di Ingegneria Informatica: ha deciso cosa fare, l'ha provata e ha bocciato quello che non andava. Il codice nostro l'ha scritto Claude, l'agente AI di Anthropic, dentro Claude Code.
 
-Parte da **[smooth](https://github.com/fursonek/smooth) di fursonek**, versione 0.6.0: il motore, cioè vetro, molle e buona parte del programma, è suo, copiato e modificato dal 28 dicembre 2026. Nostri sono i pannelli, la ricerca, la disposizione, i colori e il nome. La pillola che avvisa c'era già; il mare, gli umori e quello che il companion nota sono nostri. Pezzo per pezzo: [`trova2/ORIGINE.md`](trova2/ORIGINE.md).
+Parte da **[smooth](https://github.com/fursonek/smooth) di fursonek**, versione 0.6.0: il motore, cioè vetro, molle e buona parte del programma, è suo, copiato e modificato dal 28 dicembre 2026. Nostri sono i pannelli, la ricerca, la disposizione, i colori e il nome. La testata in cima segue l'idea della loro. La pillola che avvisa c'era già; il mare, gli umori e quello che il companion nota sono nostri. Pezzo per pezzo: [`trova2/ORIGINE.md`](trova2/ORIGINE.md).
 
 *Swoon is a Windows 11 shell: a glass taskbar, a Start menu with its own search, two side panels and a small companion that speaks only when it matters. The program also speaks English.*
 
