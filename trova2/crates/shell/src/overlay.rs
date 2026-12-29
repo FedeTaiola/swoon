@@ -411,6 +411,17 @@ impl Overlay {
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
+                    // An island at the side changes its size away from its edge, or its signs would slip and come back.
+                    let side = match what {
+                        What::Island(Island::Status) => 0.0,
+                        What::Island(Island::Clock) => 1.0,
+                        _ => 0.5,
+                    };
+                    if s.what != what {
+                        s.glass.set_anchor(0.5, edge.1)?;
+                    } else if s.glass.left(Instant::now()).is_zero() {
+                        s.glass.set_anchor(side, edge.1)?;
+                    }
                     s.update(&cx, &what, *r, dirty, spring)?;
                     if opens || held {
                         s.glass.lift(0.0, motion.feedback())?;

@@ -86,6 +86,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
             Island::ShowDesktop => Some(s.label.clone()),
+            Island::Clock => who(st),
             _ => None,
         };
     }
@@ -98,6 +99,20 @@ pub fn draw(ui: &mut Ui, i: Island) {
         extra = extra.max(0.0);
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h, extra, tight }, st, ctx, i);
+}
+
+/// What a program has switched on: its sign, its name, and by whom.
+fn in_use(st: &State) -> impl Iterator<Item = (char, &'static str, &Vec<String>)> {
+    [(g::MIC, super::trova::due("Microfono", "Microphone"), &st.in_use.microphone), (g::CAMERA, super::trova::due("Fotocamera", "Camera"), &st.in_use.camera)].into_iter().filter(|x| !x.2.is_empty())
+}
+/// "Microphone: Brave", for each of them.
+fn who(st: &State) -> Option<String> {
+    let name = |p: &String| {
+        let id = st.wins.iter().find(|w| w.exe.eq_ignore_ascii_case(p)).and_then(|w| st.owner.get(&w.hwnd));
+        st.app_name(id.unwrap_or(p))
+    };
+    let all: Vec<_> = in_use(st).map(|(_, what, by)| format!("{what}: {}", by.iter().map(name).collect::<Vec<_>>().join(", "))).collect();
+    (!all.is_empty()).then(|| all.join(" · "))
 }
 
 /// What an island says, in words.
@@ -263,14 +278,6 @@ fn status(f: &mut Flow, st: &State) {
     let (word, alarm) = super::signs::net_word(st);
     let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
     f.gap(12.0);
-    if !st.in_use.microphone.is_empty() {
-        f.icon(g::MIC, 13.0, c.warn);
-        f.gap(8.0);
-    }
-    if !st.in_use.camera.is_empty() {
-        f.icon(g::CAMERA, 13.0, c.good);
-        f.gap(8.0);
-    }
     f.add(22.0, |ui, r| super::signs::net(ui, r));
     if !f.tight {
         f.gap(7.0);
@@ -453,11 +460,8 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let icon = st.cfg.bar.icon_size;
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
-    // In a wider card they stand further apart, the outer ones as near the edge as ever.
-    let between = n + (n < tasks.len()) as usize;
-    let slot = SLOT + if between > 0 { f.extra / between as f32 } else { 0.0 };
-    f.gap(PAD - (slot - SLOT) / 2.0 + if between > 0 { 0.0 } else { f.extra / 2.0 });
-    f.add(slot, |ui, r| {
+    f.gap(PAD);
+    f.add(SLOT, |ui, r| {
         let a = r.center(36.0, 32.0);
         // Its panes fill seven eighths of the picture; so they come out as large to the eye as the apps, and in line with them.
         let s = icon * 1.1;
@@ -467,7 +471,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         s.pic = Some(START.into());
     });
     for t in &tasks[..n] {
-        f.add(slot, |ui, r| {
+        f.add(SLOT, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
@@ -513,13 +517,13 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     if n < tasks.len() {
-        f.add(slot, |ui, r| {
+        f.add(SLOT, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 6.0, Act::Toggle(What::Widget(Island::Apps)));
         });
     }
-    f.gap(PAD - (slot - SLOT) / 2.0);
+    f.gap(PAD);
 }
 
 /// What an agent is up to.
@@ -554,6 +558,11 @@ fn clock(f: &mut Flow, st: &State, ctx: Ctx) {
     let own = 12.0 + 20.0 + 7.0 + wide(&time, 15.0).max(wide(&st.clock(20 * 60), 15.0)) + 3.0 + wide("88", 11.0) + 20.0 + wide(&day, 12.0) + 28.0 + 8.0;
     let spare = ((size(st, f.sh, ctx, Island::Status).0 - own) / 2.0).max(0.0) + f.extra / 2.0;
     f.gap(12.0);
+    // Here the card grows away from everything, so nothing slips from under the pointer.
+    for (sign, _, _) in in_use(st) {
+        f.add(16.0, |ui, r| ui.out.sprites.push(Sprite { key: format!("use:{sign}"), r: r.center(16.0, 16.0), draw: Drawn::Sign(sign, c.warn), magnify: false, tilt: 0.0 }));
+        f.gap(10.0);
+    }
     f.add(20.0, |ui, r| super::signs::clock(ui, r));
     f.gap(7.0);
     f.sized(&time, &st.clock(20 * 60), 15.0, 400, c.text);

@@ -115,8 +115,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
-        "bar" | "bar-full" => {
-            st.joined = name == "bar-full";
+        "bar" | "bar-full" | "bar-use" => {
+            st.joined = name != "bar";
+            if name == "bar-use" {
+                (st.in_use.microphone, st.in_use.camera) = (vec!["Notes".into()], vec!["Notes".into()]);
+            }
             st.code = None;
             return Some(vec![]);
         }

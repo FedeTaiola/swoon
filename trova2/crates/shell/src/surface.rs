@@ -490,6 +490,14 @@ impl Page {
         let k = cx.scale;
         let p = px(at, k);
         if (p.w, p.h) != (self.size.w, self.size.h) {
+            if glass.anchor().0 == 1.0 {
+                // The page keeps to its right edge, and what stands on it does too.
+                for l in self.sprites.values() {
+                    if let Some((holder, _)) = &l.pic {
+                        glide(holder, px(l.sprite.r, k).x + p.w - self.size.w, px(l.sprite.r, k).y, None)?;
+                    }
+                }
+            }
             self.size = p;
             self.pin(glass, p.w, p.h)?;
             self.headed = 0.0;
@@ -778,7 +786,7 @@ impl Page {
                     }
                     if fresh {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if matches!(s.draw, Drawn::Mark | Drawn::Sea(_)) { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        let ground = if matches!(s.draw, Drawn::Mark | Drawn::Sea(_) | Drawn::Sign(..)) { r.h / 2.0 } else { self.ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if matches!(s.draw, Drawn::Cover(..)) {
@@ -803,9 +811,11 @@ impl Page {
                     if self.held.as_deref() != Some(&s.key) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
                     }
-                    if fresh && !first {
-                        fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
-                        scale(&l.visual, Some(0.35), 1.0 - 0.11 * s.tilt.abs(), cx.motion.bounce(), Duration::ZERO)?;
+                    if fresh && (!first || matches!(s.draw, Drawn::Sign(..))) {
+                        // A sign waits until the glass has got there.
+                        let wait = if matches!(s.draw, Drawn::Sign(..)) { cx.motion.content_out() } else { Duration::ZERO };
+                        fade(holder, Some(0.0), 1.0, cx.motion.content_in(), wait)?;
+                        scale(&l.visual, Some(0.35), 1.0 - 0.11 * s.tilt.abs(), cx.motion.bounce(), wait)?;
                     }
                 }
             }

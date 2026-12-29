@@ -153,7 +153,7 @@ Il programma non è firmato: Windows può avvisarti («Ulteriori informazioni»,
 
 **Una versione nuova** si installa allo stesso modo, sopra quella vecchia. **Per toglierla:** Impostazioni di Windows, *App installate*, Swoon.
 
-> **È in prova.** La 0.9.0 gira ogni giorno su un portatile con un solo monitor; le altre misure di schermo sono controllate in immagine. Se sul tuo PC qualcosa non va, [apri una segnalazione](https://github.com/FedeTaiola/swoon/issues).
+> **È in prova.** Gira ogni giorno su un portatile con un solo monitor; le altre misure di schermo sono controllate in immagine. Se sul tuo PC qualcosa non va, [apri una segnalazione](https://github.com/FedeTaiola/swoon/issues).
 
 ## Privacy
 

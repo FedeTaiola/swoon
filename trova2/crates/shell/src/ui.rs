@@ -153,6 +153,8 @@ pub enum Drawn {
     Dot(Color),
     /// How many notifications wait.
     Count(u32),
+    /// Something that is on for a while, like the microphone.
+    Sign(char, Color),
     /// The mark of Start.
     Mark,
     /// The mark of the app, which has moods.
@@ -167,6 +169,7 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Count(a), Drawn::Count(b)) => a == b,
+            (Drawn::Sign(a, x), Drawn::Sign(b, y)) => a == b && x == y,
             (Drawn::Mark, Drawn::Mark) => true,
             (Drawn::Sea(a), Drawn::Sea(b)) => a == b,
             (Drawn::Cover(a, x), Drawn::Cover(b, y)) => {
@@ -477,6 +480,7 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         Drawn::Count(n) => count(p, c, *n, r),
+        Drawn::Sign(g, col) => p.icon(*g, r, 14.0, *col),
         Drawn::Cover(b, note) => {
             use smooth_core::tavolozza::{AZZURRO, BLU};
             let q = r.h * 40.0 / 288.0;

@@ -351,7 +351,7 @@ impl Film {
                 "say" => {
                     let d = crate::render::demo(true, None, None);
                     (self.st.track, self.st.events, self.st.own, self.st.code) = (d.track, d.events, d.own, d.code);
-                    (self.st.toast, self.st.timer, self.st.agents, self.st.disk, self.st.volume_until) = (None, None, None, None, None);
+                    (self.st.toast, self.st.timer, self.st.agents, self.st.disk, self.st.volume_until) = (None, None, None, None, None); self.st.in_use = Default::default();
                     crate::render::pick(&mut self.st, w[1]);
                     self.st.cfg.bar.live = matches!(w[1], "pill-music");
                     self.dirty = topic::ALL;

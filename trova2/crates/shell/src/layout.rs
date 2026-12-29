@@ -23,9 +23,6 @@ pub fn plate(st: &State, ctx: Ctx) -> Rect {
     rect(-1.0, y, ctx.w + 2.0, STRIP + PLATE_CORNER + 1.0)
 }
 pub const PLATE_CORNER: f32 = 8.0;
-/// The part of the screen a card takes at most to be like the others, and how wide it gets at most on a big one:
-/// past that it is only emptiness between two signs.
-const WIDEST: (f32, f32) = (0.28, 358.0);
 
 /// The thin line half way between the mark and the Windows button. `apps`: where those are.
 pub fn thread(apps: Rect) -> Rect {
@@ -58,16 +55,6 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
-    }
-    // The three cards are of one size: that of the fullest. With very many apps only theirs goes on growing.
-    let card = |k: Island| matches!(k, Island::Status | Island::Apps | Island::Clock);
-    let widest = items.iter().filter(|i| card(i.kind)).map(|i| i.w).fold(0.0, f32::max).min(ctx.w * WIDEST.0).min(WIDEST.1);
-    if ctx.w >= 1000.0 {
-        // Only as far as there is room: with many apps open the clock would end up on top of them.
-        let spare = (ctx.w - MARGIN * 2.0 - items.iter().map(|i| i.w + GAP).sum::<f32>() + GAP).max(0.0);
-        let wish: f32 = items.iter().filter(|i| card(i.kind)).map(|i| (widest - i.w).max(0.0)).sum();
-        let part = if wish > spare { spare / wish } else { 1.0 };
-        items.iter_mut().filter(|i| card(i.kind)).for_each(|i| i.w += (widest - i.w).max(0.0) * part);
     }
     // Three groups: what comes before the apps stands at the left edge, what comes after at the right one, the apps in the middle of the screen.
     let at = items.iter().position(|i| i.kind == Island::Apps).unwrap_or(0);
@@ -259,9 +246,29 @@ mod tests {
                     assert!(p[0].1.right() + NEAR <= p[1].1.x + 0.5, "{n} apps on {w}: {p:?}");
                 }
                 assert!(v[0].1.x >= MARGIN && v[3].1.right() <= w - MARGIN + 0.5, "{n} apps on {w}");
-                assert!(v[0].1.w <= WIDEST.1 && v[3].1.w <= WIDEST.1, "{n} apps on {w}");
             }
         }
+    }
+    #[test]
+    fn signs_keep_their_distance_on_every_screen() {
+        let sh = shared();
+        let mut seen = vec![];
+        for (w, h) in [(1093.0, 614.0), (1280.0, 720.0), (1536.0, 864.0), (1920.0, 1080.0), (2560.0, 1440.0), (3840.0, 2160.0)] {
+            // On the smallest one twelve apps fill the row: there they do give way.
+            for n in [0, 3, 8, 12].into_iter().filter(|n| *n < 12 || w >= 1280.0) {
+                let (mut ctx, mut st) = screen(w, h);
+                st.battery = Some(smooth_platform::power::Battery { percent: 100, charging: false, plugged: false, saver: false, minutes: None });
+                st.tasks = (0..n).map(|i| smooth_core::tasks::Task { id: format!("{i}"), windows: vec![i], pinned: true }).collect();
+                let v = islands(&st, &sh, &mut ctx, None);
+                seen.push((v[0].1.w, v[3].1.w));
+                // What comes and goes stands left of the clock and moves nothing else.
+                st.in_use.microphone = vec!["x".into()];
+                let with = islands(&st, &sh, &mut ctx, None);
+                assert_eq!((v[0], v[1], v[2], v[3].1.right()), (with[0], with[1], with[2], with[3].1.right()), "{n} apps on {w}");
+                assert!(with[3].1.w > v[3].1.w);
+            }
+        }
+        assert!(seen.iter().all(|s| *s == seen[0]), "neither the screen nor the apps change it: {seen:?}");
     }
     #[test]
     fn the_pill_speaks_without_moving_the_windows_button() {
@@ -349,9 +356,7 @@ mod tests {
         assert_eq!((v[0].1.x, v[3].1.right()), (MARGIN, ctx.w - MARGIN));
         assert!((v[2].1.cx() - ctx.w / 2.0).abs() <= 1.0);
         assert_eq!((v[1].1.w, v[1].1.right()), (REST, v[2].1.x - NEAR), "a circle beside the Windows button");
-        for r in &v[2..] {
-            assert_eq!((r.1.w, r.1.h), (v[0].1.w, v[0].1.h), "the three cards are of one size");
-        }
+        assert_eq!((v[3].1.w, v[3].1.h), (v[0].1.w, v[0].1.h), "the two at the sides are of one size");
         // A panel keeps its edge, and who is not in its way stays.
         for (i, n) in [(Island::Status, 0), (Island::Clock, 3)] {
             let g = islands(&st, &sh, &mut ctx, Some((i, (400.0, 500.0))));
