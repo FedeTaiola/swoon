@@ -409,49 +409,21 @@ fn framed(ui: &Ui, b: &smooth_compose::Bitmap, a: Rect) {
     ui.p.stroke(r, q, 1.0, ui.c.line);
 }
 
-const SHOT_W: f32 = 300.0;
-const SHOT_PAD: f32 = 10.0;
-const SHOT_FOOT: f32 = 40.0;
-
-fn shot_item(st: &State) -> Option<&StashItem> {
-    st.stash.get(st.shot?.id)
-}
-pub fn shot_size(st: &State) -> (f32, f32) {
-    let shape = shot_item(st).and_then(|i| i.picture).map_or(0.6, |p| p.h as f32 / p.w.max(1) as f32);
-    (SHOT_W, SHOT_PAD + ((SHOT_W - 2.0 * SHOT_PAD) * shape).clamp(96.0, 250.0).round() + 8.0 + SHOT_FOOT + SHOT_PAD)
-}
-/// The screenshot preview, ready to drag away, draw on, keep or delete.
-pub fn shot(ui: &mut Ui) {
+/// The screenshot on offer: it is dragged away from here, or drawn on.
+pub fn shot(ui: &mut Ui, a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    let Some(i) = shot_item(st) else { return };
+    let Some(i) = st.shot.and_then(|s| st.stash.get(s.id)) else { return };
     let Some(p) = i.face() else { return };
-    let mut a = ui.p.area().inset(SHOT_PAD, SHOT_PAD);
-    let mut foot = a.cut_bottom(SHOT_FOOT);
-    a.cut_bottom(8.0);
-    ui.p.fill(a, 18.0, c.well);
+    ui.p.fill(a, 8.0, c.well);
     if let Some(b) = st.icon(&format!("{BIG}{p}")) {
         let (w, h) = (b.w as f32, b.h as f32);
         let k = (a.w / w).min(a.h / h).min(2.0);
-        let r = a.center(w * k, h * k);
-        ui.p.image(&b, r, if r.h > a.h - 2.0 && r.w > a.w - 2.0 { 18.0 } else { 6.0 }, 1.0);
+        ui.p.image(&b, a.center(w * k, h * k), 8.0, 1.0);
     }
-    let s = ui.spot(a, &format!("{}: {}", tr("Screenshot"), tr("Draw on it")), 18.0, Act::Edit(p.into()));
+    let s = ui.spot(a, &format!("{}: {}", tr("Screenshot"), tr("Draw on it")), 8.0, Act::Edit(p.into()));
     s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
     s.take = Some(i.id);
     // Light over it would only dull the picture.
     s.glow = None;
     copy_text(ui, a, p);
-    let keep = if i.pinned { (g::UNPIN, tr("Unpin")) } else { (g::PIN, tr("Keep")) };
-    for (glyph, label, act) in [
-        (g::DELETE, tr("Delete"), Act::StashDelete(i.id)),
-        (keep.0, keep.1, Act::StashPin(i.id)),
-        (g::FOLDER, tr("Show in folder"), Act::Reveal(p.into())),
-        (g::EDIT, tr("Draw on it"), Act::Edit(p.into())),
-    ] {
-        ui.icon_button(foot.cut_right(36.0).center(34.0, 34.0), glyph, label, act);
-    }
-    foot.cut_left(8.0);
-    foot.cut_right(4.0);
-    ui.text(tr("Drag it anywhere"), rect(foot.x, foot.y + 3.0, foot.w, 19.0), 11.5, 600, c.text);
-    ui.text(&about(i), rect(foot.x, foot.y + 21.0, foot.w, 16.0), 11.5, 400, c.dim);
 }

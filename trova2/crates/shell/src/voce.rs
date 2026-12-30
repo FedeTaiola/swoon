@@ -5,23 +5,23 @@ use crate::app::{App, Tick};
 use crate::compagno::{chiama, detto, Cosa, Novita};
 use crate::jobs::Msg;
 use crate::state::*;
-use crate::ui::g;
-use crate::views::carta::{Mezzo, Piede};
-use crate::views::idea::Idea;
+use crate::views::carta::Mezzo;
+use crate::views::idea::{Idea, Piede};
 use crate::views::{topic, trova::due};
-use smooth_compose::sea::{Mood, CALA};
 use smooth_core::edit::TextBox;
 use smooth_core::quando;
 use smooth_motion::{Animated, Spring};
 use smooth_platform as os;
 use smooth_platform::audio::Sordo;
-use smooth_platform::converti;
+use smooth_platform::turni;
 use smooth_platform::detta::{self, Detto, Intoppo};
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
-/// Up to so many words it is a question: it ends by itself and is asked at once. The same limit as in `chiedi::leggi`.
+/// Up to so many words it is a question that ends by itself; a longer one ends when that is said. The same limit as in `chiedi::leggi`.
 const CORTO: usize = 12;
+/// At the very end the seconds are counted.
+const CALA: Duration = Duration::from_secs(30);
 /// So long a pause ends a question, and so long nobody is heard before that is said.
 const PAUSA: Duration = Duration::from_secs(2);
 const ZITTO: Duration = Duration::from_secs(8);
@@ -47,8 +47,6 @@ pub enum Fase {
     Ascolta,
     /// Nothing more is heard, the last words are on their way: since when.
     Finisce(Instant),
-    /// It is long: it waits to be read again.
-    Rilegge,
     Guasto(Guasto),
 }
 /// What the engine reports, with the number of the turn (`Novita::Voce`).
@@ -153,12 +151,14 @@ pub struct Ascolto {
     /// It was the user who said that this was all.
     premuto: bool,
     righe: RefCell<Righe>,
+    /// Width and height of the words: where they come from, where they go, and as they were seen last.
+    bolla: std::cell::Cell<[(f32, f32); 3]>,
 }
 impl Ascolto {
     fn new(turno: u32, prima: &str, now: Instant) -> Ascolto {
         let prima = unisci(&[prima]);
         let viste = prima.len();
-        Ascolto { turno, prima, ferme: String::new(), incerte: String::new(), fase: Fase::Ascolta, da: now, parola: None, rumore: None, parla: false, tenuta: false, aperto: false, viste, nate: Animated::new(1.0), premuto: false, righe: Default::default() }
+        Ascolto { turno, prima, ferme: String::new(), incerte: String::new(), fase: Fase::Ascolta, da: now, parola: None, rumore: None, parla: false, tenuta: false, aperto: false, viste, nate: Animated::new(1.0), premuto: false, righe: Default::default(), bolla: Default::default() }
     }
     pub fn testo(&self) -> String {
         unisci(&[&self.prima, &self.ferme, &self.incerte])
@@ -170,15 +170,15 @@ impl Ascolto {
     pub fn viste(&self) -> usize {
         self.viste
     }
-    pub fn mood(&self, now: Instant) -> Mood {
-        match self.fase {
-            Fase::Ascolta if !self.aperto => Mood::Calm,
-            Fase::Ascolta if self.resta(now).is_some() => Mood::Cala,
-            Fase::Ascolta => Mood::Ascolta,
-            Fase::Finisce(_) | Fase::Rilegge => Mood::Calm,
-            Fase::Guasto(Guasto::Microfono(Sordo::Muto)) => Mood::Piatta,
-            Fase::Guasto(_) => Mood::No,
+    /// How large the bubble is just now, on its way to that size. `nate`: how far.
+    pub fn bolla(&self, w: f32, h: f32, nate: f32) -> (f32, f32) {
+        let [mut da, mut a, vista] = self.bolla.get();
+        if a != (w, h) {
+            (da, a) = (if vista.1 > 0.0 { vista } else { (w, h) }, (w, h));
         }
+        let ora = (da.0 + (a.0 - da.0) * nate, da.1 + (a.1 - da.1) * nate);
+        self.bolla.set([da, a, ora]);
+        ora
     }
     /// The seconds that are left, at the very end.
     pub fn resta(&self, now: Instant) -> Option<u64> {
@@ -266,7 +266,7 @@ impl App {
     pub fn voce_parla(&mut self) {
         self.voce_tieni();
         let prima = self.st.drafts.remove(&Field::Chiedi).map_or(String::new(), |t| t.text);
-        let turno = converti::nuovo_turno();
+        let turno = turni::nuovo_turno();
         self.set_field(None);
         self.carta(None);
         self.st.comp.voce = Some(Ascolto::new(turno, &prima, Instant::now()));
@@ -310,23 +310,18 @@ impl App {
     }
     /// Fetch the engine. It goes on when the page is closed.
     pub fn voce_scarica(&mut self) {
+        if self.st.aggiunte[crate::aggiunte::Cosa::Voce as usize].lavora() {
+            let c = detto("voce arriva", due("La voce sta arrivando", "The voice is on its way"), due("Te lo dico quando è pronta", "I will tell you when it is ready"));
+            return self.carta(Some(c));
+        }
         self.voce_tieni();
-        let turno = converti::nuovo_turno();
+        let turno = turni::nuovo_turno();
         self.st.comp.avanzo = Animated::new(0.0);
-        self.carta(Some(Idea {
-            id: "lavoro".into(),
-            title: due("Scarico la voce", "Fetching the voice").into(),
-            sub: due("Una volta sola, poi resta sul PC", "Only once, then it stays on the PC").into(),
-            no: Some((due("Ferma", "Stop"), Act::Comp(Cosa::Lascia))),
-            mood: Mood::Pensa,
-            mezzo: Mezzo::Avanzo,
-            piede: Piede::Fonte(due("Parakeet di NVIDIA, CC BY 4.0", "Parakeet by NVIDIA, CC BY 4.0").into()),
-            ..Default::default()
-        }));
+        self.carta(Some(scarico()));
         let link = self.link.clone();
         os::util::thread("fetch voice", move || {
             let (up, detto) = (link.clone(), std::cell::Cell::new(-1.0f32));
-            let r = detta::scarica(|| converti::vale(turno), move |v| {
+            let r = detta::scarica(|| turni::vale(turno), move |v| {
                 if v - detto.get() >= 0.005 {
                     detto.set(v);
                     up.send(Msg::Comp(Novita::Avanza(turno, v)));
@@ -337,9 +332,9 @@ impl App {
     }
     pub fn voce_scaricata(&mut self, r: Result<(), Intoppo>) {
         let ancora = (due("Riprova", "Try again"), Act::Comp(Cosa::Scarica));
-        let no = |title, sub| Idea { mood: Mood::No, yes: ancora.clone(), ..detto("voce no", title, sub) };
+        let no = |title, sub| Idea { yes: ancora.clone(), ..detto("voce no", title, sub) };
         let c = match r {
-            Ok(()) => Idea { mood: Mood::Hello, yes: (due("Parla", "Speak"), Act::Comp(Cosa::Parla)), ..detto("voce", due("Ora ti sento", "Now I can hear you"), due("Anche senza Internet", "Even without Internet")) },
+            Ok(()) => Idea { yes: (due("Parla", "Speak"), Act::Comp(Cosa::Parla)), ..detto("voce", due("Ora ti sento", "Now I can hear you"), due("Anche senza Internet", "Even without Internet")) },
             Err(Intoppo::Fermato) => return,
             Err(Intoppo::Posto) => no(due("Non c'è spazio", "There is no room"), due("Servono 1,3 GB liberi", "It needs 1.3 GB")),
             Err(Intoppo::Rete) => no(due("Internet si è fermato", "The Internet has stopped"), due("Riparto da dove ero", "I go on from where I was")),
@@ -373,7 +368,7 @@ impl App {
         if self.st.comp.voce.is_none() {
             return;
         }
-        converti::nuovo_turno();
+        turni::nuovo_turno();
         self.voce_tieni();
         if scrivi || !self.st.draft(Field::Chiedi).is_empty() {
             self.set_field(Some(Field::Chiedi));
@@ -384,39 +379,13 @@ impl App {
         let at = self.keyboard();
         match self.st.comp.voce.as_ref().map(|v| v.fase) {
             Some(Fase::Ascolta) => self.voce_finisce(true),
-            Some(Fase::Rilegge) => self.voce_manda(),
             Some(Fase::Guasto(g)) => self.act(rimedio(g).3, at),
             _ => {}
         }
     }
-    /// Read again and found good.
-    pub fn voce_manda(&mut self) {
-        let Some(v) = self.st.comp.voce.take() else { return };
-        self.comp_chiede(&v.testo());
-        // It has just been read, and the button said to whom it goes. Only what is copied is shown before it leaves.
-        if let Some(c @ Cosa::Claude(_, None)) = self.st.comp.carta.as_ref().and_then(|c| if let Act::Comp(c) = &c.yes.1 { Some(c.clone()) } else { None }) {
-            let at = self.keyboard();
-            self.comp(c, at);
-        }
-    }
-    /// The question above an answer was pressed: a short one is corrected, a long one is read.
-    pub fn voce_domanda(&mut self) {
-        let Some(t) = self.st.comp.domanda.clone() else { return };
-        if parole(&t) <= CORTO {
-            self.st.drafts.insert(Field::Chiedi, TextBox::new(&t));
-            self.set_field(Some(Field::Chiedi));
-            self.dirty |= topic::EDIT;
-        } else {
-            let mut v = Ascolto::new(converti::nuovo_turno(), &t, Instant::now());
-            v.fase = Fase::Rilegge;
-            self.set_field(None);
-            self.st.comp.voce = Some(v);
-            self.dirty |= topic::PILL;
-        }
-    }
     fn voce_guasta(&mut self, g: Guasto) {
         let Some(v) = &mut self.st.comp.voce else { return };
-        converti::nuovo_turno();
+        turni::nuovo_turno();
         detta::basta();
         let niente = v.premuto && v.testo().is_empty();
         v.fase = Fase::Guasto(g);
@@ -431,14 +400,14 @@ impl App {
         let now = Instant::now();
         let spring = self.motion.follow();
         let Some(v) = self.st.comp.voce.as_mut().filter(|v| v.turno == turno) else { return self.voce_tardi(turno, m) };
-        if matches!(v.fase, Fase::Guasto(_) | Fase::Rilegge) {
+        if matches!(v.fase, Fase::Guasto(_)) {
             // What was said before the microphone went is still coming.
             let detto = match &m {
                 Voce::Parole { ferme, incerte } => unisci(&[ferme, incerte]),
                 Voce::Fine(t) => t.clone(),
                 Voce::Guasto(_) | Voce::Parla(_) | Voce::Sente => return,
             };
-            if v.fase != Fase::Rilegge && detto.len() > v.testo().len() - v.prima.len() {
+            if detto.len() > v.testo().len() - v.prima.len() {
                 v.scrivi(&detto, "", now, None);
                 self.dirty |= topic::PILL;
             }
@@ -470,13 +439,10 @@ impl App {
                 let Some(v) = &self.st.comp.voce else { return };
                 let t = v.testo();
                 crate::uia::announce(self, &t);
-                if parole(&t) <= CORTO {
-                    self.st.comp.voce = None;
-                    let t = nomi(&t, self.st.apps.iter().map(|a| a.name.as_str()));
-                    self.comp_chiede(&t);
-                } else if let Some(v) = &mut self.st.comp.voce {
-                    v.fase = Fase::Rilegge;
-                }
+                // What was said is asked: it can be seen in the bubble, and asked in another way.
+                self.st.comp.voce = None;
+                let t = nomi(&t, self.st.apps.iter().map(|a| a.name.as_str()));
+                self.comp_chiede(&t);
                 self.dirty |= topic::PILL;
             }
         }
@@ -523,6 +489,17 @@ impl App {
     }
 }
 
+/// The engine is on its way.
+pub fn scarico() -> Idea {
+    Idea {
+        id: crate::views::risposte::LAVORO.into(),
+        title: due("Scarico la voce", "Fetching the voice").into(),
+        sub: due("Una volta sola, poi resta sul PC", "Only once, then it stays on the PC").into(),
+        mezzo: Mezzo::Avanzo,
+        piede: Piede::Fonte(due("Parakeet di NVIDIA, CC BY 4.0", "Parakeet by NVIDIA, CC BY 4.0").into()),
+        ..Default::default()
+    }
+}
 /// What is said about it, more of it, and what helps: its word and what it does.
 pub fn rimedio(g: Guasto) -> (&'static str, &'static str, &'static str, Act) {
     let ancora = |w| (w, Act::Comp(Cosa::Parla));
@@ -532,8 +509,8 @@ pub fn rimedio(g: Guasto) -> (&'static str, &'static str, &'static str, Act) {
         Guasto::Motore => (due("Non ho capito", "I did not get that"), due("Quello che c'era scritto resta", "What was written stays"), ancora(due("Riprova", "Try again"))),
         Guasto::Microfono(Sordo::Muto) => (due("Il microfono è muto", "The microphone is muted"), due("Guarda se c'è un tasto sul PC o sulle cuffie", "Look for a key on the PC or the headset"), ancora(due("Riprova", "Try again"))),
         Guasto::Microfono(Sordo::Staccato) => (due("Il microfono non c'è più", "The microphone is gone"), due("Quello che hai detto è salvo", "What you said is safe"), ancora(due("Continua", "Go on"))),
-        Guasto::Microfono(Sordo::Assente) => (due("Nessun microfono", "No microphone"), due("Collegane uno, oppure scrivi", "Connect one, or write"), (due("Impostazioni audio", "Sound settings"), Act::Url("ms-settings:sound".into()))),
-        Guasto::Microfono(Sordo::Vietato) => (due("Windows non mi fa ascoltare", "Windows does not let me listen"), due("Il permesso per il microfono è spento", "Microphone access is off"), (due("Apri le impostazioni", "Open the settings"), Act::Url("ms-settings:privacy-microphone".into()))),
+        Guasto::Microfono(Sordo::Assente) => (due("Nessun microfono", "No microphone"), due("Collegane uno, oppure scrivi", "Connect one, or write"), (due("Apri audio", "Open sound"), Act::Url("ms-settings:sound".into()))),
+        Guasto::Microfono(Sordo::Vietato) => (due("Windows non mi fa ascoltare", "Windows does not let me listen"), due("Il permesso per il microfono è spento", "Microphone access is off"), (due("Impostazioni", "Open the settings"), Act::Url("ms-settings:privacy-microphone".into()))),
     };
     (title, sub, word, act)
 }
@@ -568,13 +545,6 @@ fn nomi<'a>(t: &str, apps: impl Iterator<Item = &'a str>) -> String {
 pub fn in_chiamata(st: &State) -> bool {
     st.in_use.microphone.iter().any(|p| chiama(p))
 }
-/// To whom a long text goes.
-pub fn a_chi(st: &State, t: &str) -> &'static str {
-    if st.claude_there && !quando::chiede(t) { due("Chiedi a Claude", "Ask Claude") } else { due("Chiedi", "Ask") }
-}
-/// The sign on the button that only writes.
-pub const TASTIERA: char = g::KEYBOARD;
-
 /// For the pictures of `--render assist-voce-…`.
 pub fn finta(st: &mut State, quale: &str) -> Option<()> {
     const BREVE: &str = "Che impegni ho domani";
@@ -594,8 +564,6 @@ pub fn finta(st: &mut State, quale: &str) -> Option<()> {
         "indirizzo" => _ = v.scrivi("Apri https://www.esempio.it/una/pagina/con-un-indirizzo-davvero-lunghissimo-che-non-finisce-mai", "per favore", now, None),
         "scade" => _ = (v.scrivi(&lungo, "", now, None), v.da = fa(278)),
         "finisce" => _ = (v.scrivi(MEDIO, "il modulo", now, None), v.fase = Fase::Finisce(now)),
-        "rilettura" => _ = (v.scrivi(&format!("{MEDIO} il modulo della borsa di studio"), "", now, None), v.fase = Fase::Rilegge),
-        "rilunga" => _ = (v.scrivi(&lungo, "", now, None), v.fase = Fase::Rilegge),
         "silenzio" => v.fase = Fase::Guasto(Guasto::Silenzio),
         "manca" => v.fase = Fase::Guasto(Guasto::Manca),
         "motore" => _ = (v.scrivi(MEDIO, "", now, None), v.fase = Fase::Guasto(Guasto::Motore)),
@@ -606,11 +574,6 @@ pub fn finta(st: &mut State, quale: &str) -> Option<()> {
         "scrivi" | "scritto" => {
             st.field = Some(Field::Chiedi);
             st.drafts.insert(Field::Chiedi, TextBox::new(if quale == "scritto" { &lungo } else { "" }));
-            return Some(());
-        }
-        "domanda" | "domandona" => {
-            crate::compagno::finta(st, "risposta")?;
-            st.comp.domanda = Some(if quale == "domanda" { "Che impegni ho domani?".into() } else { lungo });
             return Some(());
         }
         _ => return None,
@@ -657,7 +620,6 @@ mod tests {
         let t0 = Instant::now();
         let s = |n: f32| t0 + Duration::from_secs_f32(n);
         let mut a = Ascolto::new(1, "", t0);
-        assert_eq!(a.mood(s(0.5)), Mood::Calm, "nobody is asked to speak before it hears");
         a.aperto = true;
         assert_eq!((a.ora(s(7.9)), a.ora(s(8.0))), (Ora::Niente, Ora::Guasto(Guasto::Silenzio)));
         a.sente(true, s(7.5));
@@ -671,7 +633,7 @@ mod tests {
         a.tenuta = false;
         a.scrivi(&"parola ".repeat(13), "", s(10.0), None);
         assert_eq!((a.ora(s(200.0)), a.ora(s(300.0))), (Ora::Niente, Ora::Basta), "a long one is not cut by a pause");
-        assert_eq!((a.resta(s(269.0)), a.resta(s(271.0)), a.mood(s(271.0))), (None, Some(29), Mood::Cala));
+        assert_eq!((a.resta(s(269.0)), a.resta(s(271.0))), (None, Some(29)));
         a.fase = Fase::Finisce(s(300.0));
         assert_eq!((a.ora(s(301.0)), a.ora(s(325.0))), (Ora::Niente, Ora::Guasto(Guasto::Motore)));
     }

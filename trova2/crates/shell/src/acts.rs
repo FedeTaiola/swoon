@@ -6,7 +6,7 @@ use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::views::trova::due;
-use smooth_core::config::Voice;
+use smooth_core::config::{Chi, Scheda};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -42,6 +42,7 @@ impl App {
         }
         match a {
             Act::None | Act::Slide(_) => {}
+            Act::Photo(f) => self.photo_do(f),
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -250,15 +251,6 @@ impl App {
                 }
                 self.todos_changed();
             }
-            Act::Agent(id) => {
-                if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {
-                    self.st.toast = None;
-                    self.dirty |= topic::NOTES;
-                }
-                if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
-                    self.act(Act::Url(link), at);
-                }
-            }
             Act::NoteOpen(id) => {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.reading.as_ref().filter(|n| n.id == id)).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
                 self.dismiss(id);
@@ -274,12 +266,6 @@ impl App {
                 self.done_reading();
             }
             Act::Voice(app, v) => self.set(|c| c.alerts.apps.entry(app).or_default().voice = v),
-            Act::Hush(app) => {
-                self.set(|c| c.alerts.apps.entry(app).or_default().voice = Voice::Mute);
-                self.st.toast = None;
-                self.dirty |= topic::NOTES;
-                self.done_reading();
-            }
             // Pressed again it means: no, keep them.
             Act::NotesClear => {
                 if self.st.clearing.take().is_some() {
@@ -291,29 +277,12 @@ impl App {
                 }
                 self.dirty |= topic::NOTES;
             }
-            Act::Why(i) => {
-                self.st.why = (self.st.why != Some(i)).then_some(i);
-                self.dirty |= topic::VIEW;
-            }
-            Act::Quiet(i) if i < self.st.told.len() => {
-                self.st.why = None;
-                self.dirty |= topic::VIEW;
-                if let Some((_, act)) = self.st.told.remove(i).stop {
-                    return self.act(act, at);
-                }
-            }
-            Act::Quiet(_) => {}
             Act::Comp(c) => self.comp(c, at),
             Act::NotNow(id) => {
-                let day = self.st.today();
-                self.set(|c| {
-                    if id == crate::views::idea::DISK {
-                        c.alerts.disk_seen = Some(day);
-                    }
-                    c.alerts.not_now.retain(|_, d| *d == day);
-                    c.alerts.not_now.insert(id, day);
-                });
-                self.dirty |= topic::VIEW | topic::PILL;
+                self.non_ora(id);
+                if matches!(self.panel(), Some(What::Assist(_))) {
+                    self.close(true);
+                }
             }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
@@ -346,6 +315,77 @@ impl App {
             Act::Collect => {
                 self.collecting = Some(Instant::now() + Duration::from_secs(600));
                 self.act(Act::Url("https://calendar.google.com/calendar/r/settings".into()), at);
+            }
+            Act::Pacchetto(w) => {
+                self.st.vuole = w;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Tinta(id) => self.calendario(id, |v, i| {
+                use crate::personal::COLORS;
+                let l = &mut v[i].look;
+                l.color = COLORS[COLORS.iter().position(|c| *c == l.color).map_or(0, |n| (n + 1) % COLORS.len())];
+            }),
+            Act::DiAltri(id, si) => self.calendario(id, |v, i| v[i].look.others = si),
+            // By the keyboard; the pointer drags it.
+            Act::Prendi(id) => self.calendario(id, |v, i| v.swap(i, i.saturating_sub(1))),
+            Act::ViaCalendario(id) => {
+                self.set(|c| c.feeds.calendars.retain(|u| crate::personal::number(u) != id));
+                crate::personal::drop_link(id);
+                // The copy of what it said goes too.
+                let _ = std::fs::remove_file(util::data_dir().join("calendars").join(format!("{id:016x}.ics")));
+                self.calendario(id, |v, i| drop(v.remove(i)));
+                self.later(Tick::Calendars, 0);
+            }
+            Act::ViaVoce => {
+                let _ = smooth_platform::detta::togli();
+                crate::aggiunte::guarda(&mut self.st);
+                self.dirty |= topic::VIEW;
+            }
+            Act::Copia => self.copia_salva(),
+            Act::Riprendi => self.copia_riprendi(),
+            Act::DaCapo => self.da_capo(),
+            Act::ComEra => self.com_era(),
+            Act::Spiega => {
+                self.st.spiega ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::BastaCosi => {
+                self.st.spiega = false;
+                self.set(|c| c.search.partly = true);
+                self.dirty |= topic::VIEW;
+            }
+            Act::Comincia => {
+                let v: Vec<_> = crate::aggiunte::TUTTE.into_iter().filter(|x| self.st.vuole[*x as usize]).collect();
+                self.aggiungi(&v);
+                // Marked here: «Apri Start» replaces this panel without closing it.
+                self.set(|c| c.general.welcomed = true);
+                self.open(What::Welcome(crate::views::welcome::FINE), Some(at.monitor), None);
+            }
+            Act::Aggiungi(x) => self.aggiungi(&[x]),
+            Act::Vetrina(x) => {
+                if self.panel() != Some(&What::Start) {
+                    self.act(Act::Open(What::Start), at);
+                }
+                (self.st.vetrina, self.st.all_apps) = (x, false);
+                self.set_field(if x.is_none() { Some(Field::Search) } else { None });
+                self.dirty |= topic::VIEW;
+            }
+            Act::Scheda(x) => {
+                let Some(n) = self.st.vetrina else { return };
+                let v = smooth_core::config::Start::put(crate::views::schede::scelte(&self.st), n as usize, x);
+                self.set(|c| c.start.cards = Some(v));
+            }
+            Act::Sito(n) => self.set(|c| {
+                if n < c.start.sites.len() {
+                    c.start.sites.remove(n);
+                }
+            }),
+            Act::Chiedi(chi, q) => {
+                let (url, incolla) = chi.pagina(&q);
+                if incolla && !q.is_empty() && self.copy(&q) {
+                    self.say(due("Domanda copiata", "Question copied"), due("Incollala nella pagina con Ctrl+V", "Paste it in the page with Ctrl+V"));
+                }
+                self.act(Act::Url(url), at);
             }
             Act::Kind(k) => {
                 (self.st.finder.kind, self.st.finder.moved) = (k, false);
@@ -636,6 +676,24 @@ impl App {
                     self.st.update.stage = Stage::Fetching(0.0);
                     self.dirty |= topic::UPDATE;
                     crate::update::fetch(&self.link, r, self.run.trial);
+                    // Where it can be seen coming.
+                    if self.panel() != Some(&What::Update) {
+                        self.open(What::Update, Some(at.monitor), None);
+                    }
+                }
+            }
+            Act::LookForUpdate => {
+                if !self.st.update.busy() {
+                    self.st.update.stage = Stage::Looking;
+                    self.dirty |= topic::UPDATE;
+                    crate::update::look(&self.link);
+                }
+            }
+            Act::GoBack => {
+                if !self.st.update.busy() {
+                    self.st.update.stage = Stage::Ready;
+                    self.dirty |= topic::UPDATE;
+                    self.go_back();
                 }
             }
             Act::ColorPicker => {
@@ -718,7 +776,15 @@ impl App {
             apps::launch(&id, admin);
         });
     }
-    fn timer(&mut self, secs: i64, focus: bool) {
+    /// Change one of the calendars. From then on the settings say how all of them look.
+    pub fn calendario(&mut self, id: u64, f: impl FnOnce(&mut Vec<crate::personal::Calendario>, usize)) {
+        let Some(i) = self.st.calendars.iter().position(|c| c.look.id == id) else { return };
+        f(&mut self.st.calendars, i);
+        let looks = self.st.calendars.iter().map(|c| c.look.clone()).collect();
+        self.set(|c| c.feeds.looks = looks);
+        self.dirty |= topic::VIEW;
+    }
+    pub fn timer(&mut self, secs: i64, focus: bool) {
         self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
@@ -806,13 +872,41 @@ impl App {
                 clear(self);
                 self.comp_chiede(&text);
             }
-            Field::Tube => {
+            Field::Sito => match smooth_core::search::as_url(&text) {
+                Some(u) => {
+                    clear(self);
+                    self.set(|c| {
+                        if !c.start.sites.contains(&u) && c.start.sites.len() < smooth_core::config::Start::SITES {
+                            c.start.sites.push(u)
+                        }
+                    });
+                    self.set_field(None);
+                }
+                None if text.is_empty() => self.set_field(Some(f)),
+                None => self.fail(due("Non è un indirizzo", "That is not an address"), due("Scrivilo così: ansa.it", "Write it like this: bbc.com")),
+            },
+            Field::Carta(n) => {
                 let q = text.trim().to_string();
                 if q.is_empty() {
-                    self.set_field(Some(Field::Tube));
+                    self.set_field(Some(f));
                 } else {
                     clear(self);
-                    self.act(Act::Url(crate::search::youtube(&q)), self.keyboard());
+                    let e = smooth_core::search::encode(&q);
+                    let it = smooth_core::i18n::language_code() == "it";
+                    let to = match crate::views::schede::scelte(&self.st)[n as usize % 2] {
+                        Scheda::Youtube => Act::Url(crate::search::youtube(&q)),
+                        Scheda::Film => Act::Url(format!("https://www.justwatch.com/{}?q={e}", if it { "it/cerca" } else { "us/search" })),
+                        Scheda::Google => Act::Url(format!("https://drive.google.com/drive/search?q={e}")),
+                        Scheda::Chiedi => Act::Chiedi(self.st.cfg.ai.ask.filter(|c| *c != Chi::ClaudeCode).unwrap_or_default(), q),
+                        // It goes on in the search of Start, among the folders.
+                        Scheda::Cartelle => {
+                            self.st.drafts.insert(Field::Search, TextBox::new(&q));
+                            self.set_field(Some(Field::Search));
+                            Act::Kind(smooth_core::finder::FOLDERS)
+                        }
+                        _ => Act::Url(self.st.cfg.search.engine.url(&q)),
+                    };
+                    self.act(to, self.keyboard());
                 }
             }
             // Swoon only reads the calendars: Google Calendar opens with everything filled in.
@@ -893,7 +987,7 @@ impl App {
                     self.fail(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Rinnovo | Field::Aiuto => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -903,6 +997,13 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            // «9», «9 giugno», «09/06»: the day of the month comes first.
+            Field::Rinnovo => {
+                let day = t.split(|c: char| !c.is_ascii_digit()).find(|p| !p.is_empty()).and_then(|p| p.parse::<u8>().ok()).filter(|d| (1..=31).contains(d));
+                if t.is_empty() || day.is_some() {
+                    self.set(|c| c.ai.renews = day.unwrap_or(0));
+                }
+            }
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

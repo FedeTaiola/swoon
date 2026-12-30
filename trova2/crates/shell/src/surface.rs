@@ -1,12 +1,12 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
-use crate::state::{Assist, Field, Quick, State, What};
+use crate::state::{Field, Quick, State, What};
 use crate::ui::{draw_sprite, pane, pane_at, Ctx, Drawn, Hinge, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Card, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
-use smooth_compose::sea::Sea;
+use smooth_compose::sea::{Mood, Sea};
 use smooth_compose::{Align, Gfx, Glass, GlassStyle, Layer, Painter, Shape, TextStyle};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::Edge;
@@ -74,8 +74,6 @@ struct Body {
     scroll: f32,
     /// These are the weeks of the calendar, not the list.
     weeks: bool,
-    /// As in `Out::tail`.
-    tail: bool,
     out: Out,
 }
 
@@ -97,7 +95,7 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, weeks, tail: false, out: Out::default() })
+        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, weeks, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -135,7 +133,7 @@ impl Body {
                 let top = (y * k).round();
                 l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
                 if self.limit() > 0.0 {
-                    let soft = if self.weeks { 6.0 } else if self.tail { views::voce::SOTTO } else { 26.0 };
+                    let soft = if self.weeks { 6.0 } else { 26.0 };
                     soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, soft * k)?;
                 }
                 kids.InsertAtBottom(&l.visual)?;
@@ -220,17 +218,6 @@ impl Body {
         self.paint(cx, w, false)?;
         glide(&self.scroller, 0.0, -(self.scroll * cx.scale).round(), None)?;
         self.mark(cx.scale, None)
-    }
-}
-
-/// Where a scrolled part that has changed begins, and where it goes. `was`: whether it was being written, how far it was
-/// scrolled and how far it could be. `now`: whether it is, and how far it can be.
-fn follows(was: (bool, f32, f32), now: (bool, f32), view: f32) -> (f32, f32) {
-    match (was.0, now.0) {
-        (_, true) if was.1 >= was.2 - 1.0 => (was.1, now.1),
-        // It is done: from its beginning, coming from no further than what has been painted.
-        (true, false) => (was.1.min(view / 2.0), 0.0),
-        _ => (was.1, was.1.clamp(0.0, now.1)),
     }
 }
 
@@ -567,7 +554,7 @@ impl Page {
         }
         self.out = out;
         self.parts(cx)?;
-        self.sprites(cx, w)?;
+        self.sprites(cx)?;
         if moved {
             self.pose(cx, None, true, None)?;
         }
@@ -580,10 +567,9 @@ impl Page {
         }
         match self.out.body {
             Some((area, total)) => {
-                if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total || b.tail != self.out.tail) {
+                if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
                     let was = self.body.take();
                     let mut b = Body::new(cx, &self.root, area, total, false)?;
-                    b.tail = self.out.tail;
                     if swap {
                         b.scroll = 0.0;
                         fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
@@ -592,15 +578,12 @@ impl Page {
                         }
                     } else if let Some(old) = was {
                         self.drop_part(&old.clip);
-                        let (from, to) = follows((old.tail, old.scroll, old.limit()), (b.tail, b.limit()), area.h);
-                        b.scroll = to;
-                        glide(&b.scroller, 0.0, -(from * k).round(), None)?;
                         // It has become shorter than where it stood: it goes there, it does not jump.
+                        let from = old.scroll;
+                        b.scroll = from.min(b.limit());
+                        glide(&b.scroller, 0.0, -(from * k).round(), None)?;
                         if b.scroll != from {
-                            // Many lines at once leave one after the other, not in a flash.
-                            let righe = ((b.scroll - from).abs() / 24.0).max(1.0);
-                            let on = cx.motion.follow().map(|s| if b.tail { Spring::new(s.omega / righe.sqrt(), 1.0) } else { s });
-                            glide(&b.scroller, 0.0, -(b.scroll * k).round(), on)?;
+                            glide(&b.scroller, 0.0, -(b.scroll * k).round(), cx.motion.follow())?;
                         }
                     }
                     // It must be in its place before it is seen for the first time.
@@ -758,28 +741,23 @@ impl Page {
         Ok(())
     }
 
-    /// Where the sea stands higher or lower than on the page before, it is still one sea: it goes there from where it was.
+    /// The sea of a conversation goes on from one page to the next; another one rises.
     fn same_sea(&mut self, cx: &Cx, was: &Page) -> Result<()> {
-        for (key, l) in &mut self.sprites {
-            let Some(old) = was.sprites.get(key).filter(|o| (o.sprite.r.w, o.sprite.r.h) == (l.sprite.r.w, l.sprite.r.h) && o.sprite.r.y != l.sprite.r.y) else { continue };
-            let (Some(sea), Some((holder, _)), Some(_), Some((under, _))) = (&mut l.sea, &l.pic, &old.sea, &old.pic) else { continue };
-            let (from, to, on) = (px(old.sprite.r, cx.scale).y, px(l.sprite.r, cx.scale).y, cx.motion.panel());
-            if on.is_none() {
-                continue;
+        for (key, l) in self.sprites.iter_mut().filter(|l| l.1.sprite.heads()) {
+            let Some(sea) = &mut l.sea else { continue };
+            let old = was.sprites.get(key).and_then(|o| Some((o.sea.as_ref()?, &o.pic.as_ref()?.0)));
+            match old {
+                Some((old, under)) if sea.segue(old)? => fade(under, None, 0.0, Duration::ZERO, Duration::ZERO)?,
+                _ => sea.sorge(self.size.h / cx.scale)?,
             }
-            fade(under, None, 0.0, Duration::ZERO, Duration::ZERO)?;
-            go(holder, h!("Offset.Y"), Some(from), to, on, Duration::ZERO)?;
-            sea.basso(old.sprite.r.y < 0.0, None)?;
-            sea.basso(l.sprite.r.y < 0.0, on)?;
         }
         Ok(())
     }
 
     /// Match the sprites on screen with the ones the view declared: move, change, add, remove.
-    fn sprites(&mut self, cx: &Cx, w: &What) -> Result<()> {
+    fn sprites(&mut self, cx: &Cx) -> Result<()> {
         let k = cx.scale;
-        // The light of the pointer lies on buttons, so they belong to the paper.
-        let (above, head, paper) = (self.above.Children()?, self.head.Children()?, self.paper().visual.Children()?);
+        let (above, head) = (self.above.Children()?, self.head.Children()?);
         let list = std::mem::take(&mut self.out.sprites);
         let first = self.sprites.is_empty();
         let mut old = std::mem::take(&mut self.sprites);
@@ -789,7 +767,7 @@ impl Page {
             let fresh = was.is_none();
             let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None, panes: vec![], sea: None });
             let q = r.h / 2.0;
-            let kids = if s.heads() { &head } else if matches!(s.draw, Drawn::Button(..)) { &paper } else { &above };
+            let kids = if s.heads() { &head } else { &above };
             match &s.draw {
                 Drawn::Az(..) => self.letter_sprite(cx, &mut live, s, fresh)?,
                 Drawn::Dot(col) => {
@@ -840,16 +818,15 @@ impl Page {
                             part(&live.panes, s.r, k, apart(self.open, self.near), None)?;
                         }
                         if let Drawn::Sea(m) = s.draw {
-                            if fresh || lost || live.sprite.r.w != s.r.w {
-                                let sea = Sea::new(cx.gfx, s.r.w, s.r.h, k)?;
+                            let voce = |m: &Drawn| matches!(m, Drawn::Sea(Mood::Voce(..)));
+                            // That of a conversation covers any height.
+                            if fresh || lost || live.sprite.r.w != s.r.w || voce(&live.sprite.draw) != voce(&s.draw) || !voce(&s.draw) && live.sprite.r.h != s.r.h {
+                                let sea = Sea::new(cx.gfx, s.r.w, s.r.h, k, m)?;
                                 l.visual.Children()?.RemoveAll()?;
                                 l.visual.Children()?.InsertAtTop(&sea.root)?;
                                 live.sea = Some(sea);
                             }
                             live.sea.as_mut().unwrap().mood(m, !cx.motion.reduced)?;
-                            if fresh && *w == What::Assist(Assist::Rest) && !cx.motion.reduced {
-                                live.sea.as_ref().unwrap().dive()?;
-                            }
                         }
                         l.stretch()?;
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
@@ -857,7 +834,7 @@ impl Page {
                     }
                     if fresh {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if matches!(s.draw, Drawn::Mark | Drawn::Sea(_) | Drawn::Sign(..) | Drawn::Button(..)) { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        let ground = if matches!(s.draw, Drawn::Mark | Drawn::Sea(_) | Drawn::Sign(..)) { r.h / 2.0 } else { self.ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if matches!(s.draw, Drawn::Cover(..)) {
@@ -879,12 +856,7 @@ impl Page {
                             cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
                         }
                     }
-                    // A spring that is started again loses its speed, and a button is painted often while words appear.
-                    let still = !fresh && matches!(s.draw, Drawn::Button(..)) && live.sprite.r == s.r;
-                    if let Some(sea) = &mut live.sea {
-                        sea.basso(s.r.y < 0.0, cx.motion.follow().filter(|_| !fresh))?;
-                    }
-                    if self.held.as_deref() != Some(&s.key) && !still {
+                    if self.held.as_deref() != Some(&s.key) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
                     }
                     if fresh && (!first || matches!(s.draw, Drawn::Sign(..))) {
@@ -909,7 +881,7 @@ impl Page {
                 _ => continue,
             };
             fade(&v, None, 0.0, out, Duration::ZERO)?;
-            let host = if l.sprite.heads() { self.head.clone() } else if matches!(l.sprite.draw, Drawn::Button(..)) { self.paper().visual.cast()? } else { self.above.clone() };
+            let host = if l.sprite.heads() { self.head.clone() } else { self.above.clone() };
             self.gone.push((host, v, Instant::now() + out));
         }
         self.out.sprites = list;
@@ -950,13 +922,13 @@ impl Page {
         scale(&layer.visual, None, grow, cx.motion.follow().filter(|_| !fresh), Duration::ZERO)
     }
     /// The letters alone, for where the pointer is now: the page is not painted again.
-    pub fn letters(&mut self, cx: &Cx, w: &What) -> Result<()> {
+    pub fn letters(&mut self, cx: &Cx) -> Result<()> {
         if !self.out.sprites.iter().any(|s| matches!(s.draw, Drawn::Az(..))) {
             return Ok(());
         }
         let strip = views::start::letters_at(self.size.w / cx.scale, self.size.h / cx.scale);
         self.out.sprites = views::az::sprites(cx.st, strip, &views::start::letters(cx.st));
-        self.sprites(cx, w)
+        self.sprites(cx)
     }
     /// Take the list to `y`, by a spring of its own: slower than the wheel, so that the way is seen.
     pub fn jump(&mut self, cx: &Cx, w: &What, y: f32) -> Result<()> {
@@ -1326,8 +1298,9 @@ impl Page {
         let _ = glass.above.Children().and_then(|c| c.Remove(&self.above));
         let _ = glass.content.Children().and_then(|c| c.Remove(&self.head));
     }
-    fn surge(&self, open: bool, on: Option<Spring>) -> Result<()> {
-        self.sprites.values().filter(|l| l.sprite.heads()).filter_map(|l| l.sea.as_ref()).try_for_each(|s| s.unfold(open, on))
+    /// The page opens: what is in its sky rises.
+    fn surge(&self, cx: &Cx) -> Result<()> {
+        self.sprites.values().filter(|l| l.sprite.heads()).filter_map(|l| l.sea.as_ref()).try_for_each(|s| s.sorge(self.size.h / cx.scale))
     }
     /// What is on the glass opens up together with it.
     fn open_up(&self, cx: &Cx, glass: &Glass, still: bool) -> Result<()> {
@@ -1484,7 +1457,7 @@ impl Surface {
         self.glass.show()?;
         fade(&self.glass.root, Some(0.0), 1.0, cx.motion.content_out(), Duration::ZERO)?;
         self.page.open_up(cx, &self.glass, false)?;
-        self.page.surge(true, cx.motion.panel())?;
+        self.page.surge(cx)?;
         self.glass.move_to(self.shape(cx, self.rect), cx.motion.panel())
     }
     /// Go back into it.
@@ -1493,7 +1466,6 @@ impl Surface {
         for v in self.page.sheets() {
             fade(v, None, 0.0, out, Duration::ZERO)?;
         }
-        self.page.surge(false, cx.motion.retreat())?;
         self.glass.move_to(into, cx.motion.retreat())?;
         self.glass.melt(out, cx.motion.popover())
     }
@@ -1548,12 +1520,5 @@ mod tests {
                 }
             }
         }
-    }
-    #[test]
-    fn what_is_being_written_stays_at_its_end() {
-        assert_eq!(follows((true, 24.0, 24.0), (true, 48.0), 132.0), (24.0, 48.0), "a line more");
-        assert_eq!(follows((true, 0.0, 24.0), (true, 48.0), 132.0), (0.0, 0.0), "somebody reads further up");
-        assert_eq!(follows((true, 900.0, 900.0), (false, 700.0), 222.0), (111.0, 0.0), "done: from its beginning");
-        assert_eq!(follows((false, 80.0, 90.0), (false, 40.0), 132.0), (80.0, 40.0), "a list that got shorter");
     }
 }

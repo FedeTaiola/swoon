@@ -1,12 +1,14 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
+use crate::foto::Fai;
 use crate::jobs::Msg;
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
 use crate::ui::Role;
 use crate::uia::Ask;
+use crate::views::settings::CALENDARIO as ROW;
 use crate::views::{quick, topic};
 use crate::win::{self, Button, Ev};
 use smooth_core::config::{Bar, Card, Island, Span};
@@ -58,6 +60,10 @@ pub enum Grab {
     Text(Field, Slot),
     /// A card of the left panel: where it was taken, and how high it was.
     Card(Card, f32, f32),
+    /// The photo in the settings, as it was, and where it was taken.
+    Photo(smooth_core::foto::Foto, f32, f32),
+    /// A calendar in the settings, where it was taken, and its place then.
+    Calendario(u64, f32, usize),
     /// An app being moved along the bar.
     App(String, isize),
     /// An app being moved up or down in Start.
@@ -219,6 +225,14 @@ impl App {
                 let more = if quick::by_its_foot(card) { y - from } else { from - y };
                 self.aim(Some((card, h + more)));
             }
+            Grab::Photo(was, px, py) => {
+                let (was, dx, dy) = (*was, x - *px, y - *py);
+                self.photo_drag(was, dx, dy);
+            }
+            Grab::Calendario(id, py, from) => {
+                let (id, dy, from) = (*id, y - *py, *from);
+                self.drag_calendar(id, dy, from);
+            }
             Grab::App(..) => self.drag_app(n, x),
             Grab::Pin(_) => self.drag_pin(n, y),
             Grab::Island(i) => {
@@ -284,7 +298,6 @@ impl App {
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
-        self.comp_vicino();
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
@@ -315,7 +328,8 @@ impl App {
         }
         win::cursor(match &spot {
             Some(s) if s.role == Role::Field => win::Cursor::Text,
-            Some(s) if s.tall || matches!(s.act, Act::Slide(Slide::Card(_))) => win::Cursor::Size,
+            Some(s) if matches!(s.act, Act::Photo(Fai::Inquadra)) => win::Cursor::Move,
+            Some(s) if s.tall || matches!(s.act, Act::Prendi(_)) || matches!(s.act, Act::Slide(Slide::Card(_))) => win::Cursor::Size,
             _ => win::Cursor::Arrow,
         });
         // Pointing chooses in the switcher only after the cursor has moved.
@@ -458,6 +472,8 @@ impl App {
                 self.slide(s, r, thick, x);
                 Grab::Slide(s.clone(), r, thick)
             }
+            (Act::Photo(Fai::Inquadra), Button::Left) => Grab::Photo(self.photo_grabbed(), x, y),
+            (Act::Prendi(id), Button::Left) => Grab::Calendario(*id, y, self.st.calendars.iter().position(|c| c.look.id == *id).unwrap_or(0)),
             (Act::Field(f), Button::Left) => {
                 self.set_field(Some(*f));
                 self.place_caret(n, slot, *f, x, win::held(VK_SHIFT));
@@ -588,10 +604,45 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Card(card, ..) => self.let_go_of(card),
-            Grab::Pin(_) | Grab::Text(..) => {}
+            Grab::Pin(_) | Grab::Text(..) | Grab::Photo(..) => {}
+            Grab::Calendario(id, ..) => {
+                // It settles into its row.
+                if let Some((_, off)) = self.st.preso.take() {
+                    self.glide(id, off);
+                }
+            }
         }
     }
 
+    /// `dy`: how far from where it was taken, at place `from`. The others make room.
+    fn drag_calendar(&mut self, id: u64, dy: f32, from: usize) {
+        let last = self.st.calendars.len().saturating_sub(1) as f32;
+        let Some(now) = self.st.calendars.iter().position(|c| c.look.id == id) else { return };
+        let place = (from as f32 + dy / ROW).clamp(0.0, last);
+        let to = place.round() as usize;
+        if to != now {
+            let (a, b, off) = if to > now { (now + 1, to, 1.0) } else { (to, now - 1, -1.0) };
+            for i in a..=b {
+                self.glide(self.st.calendars[i].look.id, off);
+            }
+            self.calendario(id, |v, i| {
+                let c = v.remove(i);
+                v.insert(to, c);
+            });
+        }
+        self.st.preso = Some((id, place - to as f32));
+        self.dirty |= topic::VIEW;
+    }
+    /// It stands `off` rows from its place and goes there.
+    fn glide(&mut self, id: u64, off: f32) {
+        let (now, spring) = (Instant::now(), self.motion.retreat());
+        for (sign, v) in [('+', off), ('-', -off)] {
+            let key = format!("cal{sign}{id}");
+            self.st.unfold.go(&key, v.max(0.0), None, now);
+            self.st.unfold.go(&key, 0.0, spring, now);
+        }
+        self.later(Tick::Frame, 0);
+    }
     fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32) {
         let v = if thick { (x - r.x - r.h / 2.0) / (r.w - r.h) } else { (x - r.x) / r.w };
         self.slide_to(s, v.clamp(0.0, 1.0));
@@ -628,6 +679,7 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
+            Slide::Photo => self.photo_level(v),
             Slide::Card(card) => self.resize_card(*card, quick::span_at(v)),
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
@@ -783,7 +835,11 @@ impl App {
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        // Over the photo in the settings the wheel brings it closer, there where the pointer is.
+        if let Some((_, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).filter(|(s, _)| matches!(s.act, Act::Photo(Fai::Inquadra))) {
+            return self.photo_wheel(delta as f32 / 120.0, (x - r.right(), y - r.y));
+        }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Clock | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
@@ -1026,8 +1082,9 @@ impl App {
                         self.st.comp.tardi = None;
                         self.dirty |= topic::EDIT;
                     }
-                    // Work goes on behind it.
-                    _ if self.panel() == Some(&What::Assist(Assist::Rest)) && self.st.comp.carta.as_ref().is_some_and(|c| c.id != "lavoro") => self.act(Act::Comp(crate::compagno::Cosa::Lascia), self.keyboard()),
+                    _ if self.st.vetrina.is_some() && self.panel() == Some(&What::Start) => self.act(Act::Vetrina(None), self.keyboard()),
+                    // It stops thinking; what was said before stays.
+                    _ if self.panel() == Some(&What::Assist(Assist::Rest)) && self.st.comp.carta.as_ref().is_some_and(|c| c.id == crate::views::risposte::PENSA) => self.act(Act::Comp(crate::compagno::Cosa::Lascia), self.keyboard()),
                     // First back to all the cards.
                     _ if matches!(self.panel(), Some(What::Quick(q)) if *q != Quick::Main) => self.act(Act::Open(What::Quick(Quick::Main)), self.keyboard()),
                     // A window stays until it is closed.
@@ -1073,11 +1130,17 @@ impl App {
                         self.remember_hit(&h);
                         self.act(other.unwrap_or(h.act), self.keyboard());
                     }
+                } else if let Some(What::Welcome(n)) = self.panel() {
+                    let next = match *n {
+                        n @ 0..2 => Act::Open(What::Welcome(n + 1)),
+                        2 => Act::Comincia,
+                        _ => Act::Open(What::Start),
+                    };
+                    // The name counts as written.
+                    self.set_field(None);
+                    self.act(next, self.keyboard());
                 } else if let Some(f) = self.st.field {
                     self.submit(f);
-                } else if let Some(What::Welcome(n)) = self.panel() {
-                    let next = if *n < 2 { Act::Open(What::Welcome(n + 1)) } else { Act::Close };
-                    self.act(next, self.keyboard());
                 }
                 return;
             }
@@ -1095,6 +1158,9 @@ impl App {
             if !matches!(k, VK_UP | VK_DOWN) {
                 return;
             }
+        }
+        if self.photo_key(k, shift) {
+            return;
         }
         match k {
             VK_LEFT | VK_RIGHT if self.nudge(if k == VK_LEFT { -0.05 } else { 0.05 }) => {}
@@ -1115,7 +1181,7 @@ impl App {
     fn az_refresh(&mut self) {
         for n in 0..self.screens.len() {
             if let Some(slot) = self.start_on(n) {
-                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.letters(cx, &What::Start));
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.letters(cx));
             }
         }
     }
@@ -1142,7 +1208,7 @@ impl App {
             let to = crate::views::start::letter_y(&self.st, first) - 100.0;
             let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.jump(cx, &What::Start, to));
         }
-        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.letters(cx, &What::Start));
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.letters(cx));
     }
     /// The pointer alone raises the wave; it goes down when the pointer leaves.
     fn az_point(&mut self, n: usize, at: Option<(f32, f32)>) {
@@ -1280,7 +1346,6 @@ impl App {
             }
         }
         self.focus = f;
-        self.comp_vicino();
         if let Some((w, slot, p)) = f {
             if let Some(n) = self.index(w) {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.focus(cx, &s.what.clone(), Some(p)));
@@ -1297,6 +1362,27 @@ impl App {
         let act = if menu { s.alt } else { s.act };
         let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { (r.x, r.bottom()) };
         self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
+    }
+    /// On the photo of the settings the arrows move it, and + and − change its size.
+    fn photo_key(&mut self, k: VIRTUAL_KEY, shift: bool) -> bool {
+        let Some((w, slot, p)) = self.focus else { return false };
+        let Some(n) = self.index(w) else { return false };
+        if !self.screens[n].spot(slot, p).is_some_and(|(s, _)| matches!(s.act, Act::Photo(Fai::Inquadra))) {
+            return false;
+        }
+        let by = if shift { 1.0 } else { 8.0 };
+        let (dx, dy) = match k {
+            VK_LEFT => (-by, 0.0),
+            VK_RIGHT => (by, 0.0),
+            VK_UP => (0.0, -by),
+            VK_DOWN => (0.0, by),
+            VK_OEM_PLUS | VK_ADD => return self.photo_steps(1.0),
+            VK_OEM_MINUS | VK_SUBTRACT => return self.photo_steps(-1.0),
+            _ => return false,
+        };
+        let now = self.photo_grabbed();
+        self.photo_drag(now, dx, dy);
+        true
     }
     /// Arrow keys on a slider change it.
     fn nudge(&mut self, by: f32) -> bool {
@@ -1582,16 +1668,6 @@ impl App {
             Some((sx, sy)) => {
                 self.last = (sx, sy);
                 self.at_the_edge(n);
-                let (x, y) = self.screens[n].desktop_point(sx, sy);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
-                    if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
-                        if !self.lavora() {
-                            self.comp_sopra();
-                        }
-                        self.open_soft(What::Assist(Assist::Rest), m, r);
-                    }
-                }
                 self.cancel(Tick::Unhover);
             }
             None => self.after(Tick::Unhover, 350),
@@ -1599,14 +1675,12 @@ impl App {
     }
     pub fn dropped(&mut self, h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
-        // Into the sea, or elsewhere on the bar?
-        let nel_mare = self.panel() == Some(&What::Assist(Assist::Rest)) && !self.lavora() && self.index(h).is_some_and(|n| {
-            let (x, y) = self.screens[n].desktop_point(self.last.0, self.last.1);
-            matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Sheet | Slot::Bar(Island::Pill), _)))
-        });
-        if nel_mare && !files.is_empty() {
-            self.comp_cade(files);
-            return self.keep_open(h);
+        // The window of the settings takes only a photo.
+        if self.shown.window.as_ref().is_some_and(|p| p.monitor == h) {
+            if let (Some(What::Settings(Page::You)), Some(f)) = (self.shown.window.as_ref().map(|p| &p.what), files.into_iter().next()) {
+                crate::jobs::photo(&self.link, crate::foto::Lavoro::File(f));
+            }
+            return;
         }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));

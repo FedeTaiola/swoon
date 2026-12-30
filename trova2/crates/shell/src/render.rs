@@ -4,11 +4,11 @@ use crate::state::*;
 use crate::ui::*;
 use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
-use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Card, Config, Island, Sender, Span, Voice};
+use smooth_core::config::{Card, Config, Island, Sender, Span, Voice};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
+use smooth_core::foto::Taglio;
 use smooth_core::feeds::{Sky, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
@@ -42,6 +42,21 @@ pub fn run(args: &[String]) -> Result<()> {
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let screen = val("screen").and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((1920.0, 1080.0));
+        // Another photo, `none` for none, and how it is cut: `foto=me.jpg taglio=tondo zoom=1.6`.
+        if let Some(f) = val("foto") {
+            st.photo = os::image::load_photo(f, crate::foto::LATO).ok().map(|p| Bitmap::new(p.w, p.h, p.bgra));
+            st.no_photo = st.photo.is_none();
+        }
+        st.cfg.photo.taglio = match val("taglio") {
+            Some("tondo") => Taglio::Tondo,
+            Some("riquadro") => Taglio::Riquadro,
+            _ => Taglio::Sagoma,
+        };
+        st.cfg.photo.zoom = val("zoom").and_then(|z| z.parse().ok()).unwrap_or(1.0);
+        // As whoever has neither Claude Code nor Everything sees it.
+        if has("senza") {
+            (st.claude_there, st.claude, st.found.claude, st.finder.silent) = (false, None, false, true);
+        }
         if has("desktop") {
             // A computer without battery, on a cable, with a screen that Windows cannot dim.
             (st.battery, st.net.wireless, st.net.wifi) = (None, false, None);
@@ -167,6 +182,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        // Any two cards, and while one chooses: `start-carte sinistra=film destra=siti vetrina`.
+        "start-carte" => {
+            use smooth_core::config::Scheda;
+            let args: Vec<String> = std::env::args().collect();
+            let quale = |k: &str| Scheda::ALL.iter().copied().find(|x| args.iter().any(|a| a.strip_prefix(k).is_some_and(|v| v == format!("{x:?}").to_lowercase())));
+            st.cfg.start.cards = Some([quale("sinistra=").unwrap_or(Scheda::Youtube), quale("destra=").unwrap_or(Scheda::Consumi)]);
+            st.cfg.start.sites = vec!["https://www.ansa.it/".into(), "https://github.com/".into()];
+            st.vetrina = args.iter().any(|a| a == "vetrina").then_some(1);
+            What::Start
+        }
         "start-six" | "all-mine" => {
             let n = if name == "all-mine" { 7 } else { 6 };
             st.cfg.bar.start_pins = Some(st.apps.iter().cycle().map(|a| a.id.clone()).take(n).collect());
@@ -177,7 +202,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.all_apps = true;
             What::Start
         }
-        "search" => {
+        "search" | "search-parte" => {
+            (st.aggiunte[0], st.spiega) = if name == "search" { (crate::aggiunte::Arrivo::Pronta, false) } else { (Default::default(), true) };
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
             fake_files(st);
@@ -379,6 +405,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
+        "welcome3" => {
+            use crate::aggiunte::Arrivo;
+            (st.vuole, st.aggiunte) = ([true, true], [Arrivo::Guasto(crate::views::trova::due("Manca il tuo permesso", "It needs your permission")), Arrivo::Scarica(0.4)]);
+            What::Welcome(3)
+        }
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
@@ -389,31 +420,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             Some(("assist", a)) => {
                 (st.reading, st.disk) = (st.notes.first().cloned(), Some((88 << 30, 476 << 30)));
                 What::Assist(match a {
-                    "rest" => {
-                        for mode in ["shot", "disk", "code"] {
-                            match mode {
-                                "disk" => (st.code, st.disk) = (None, Some((18 << 30, 476 << 30))),
-                                _ => {}
-                            }
-                            st.told.extend(crate::views::assist::told(st));
-                        }
-                        st.told.dedup_by(|a, b| a.id == b.id);
-                        st.why = Some(0);
-                        Assist::Rest
-                    }
-                    // The first page: in the morning, after hours, late, with a full disk, with nothing to say.
-                    "morning" | "long" | "late" | "full" | "quiet" => {
-                        let (hour, day) = (match a { "morning" => 9, "late" => 22, _ => 15 }, st.today());
-                        st.now = day.at(hour * 60);
-                        match a {
-                            "long" => st.streak = 7800,
-                            "late" => st.own = vec![OwnEvent { title: "Analisi 2".into(), start: day.add(1).at(510) }],
-                            "full" => st.disk = Some((18 << 30, 476 << 30)),
-                            _ => {}
-                        }
-                        Assist::Rest
-                    }
-                    a if crate::compagno::finta(st, a).is_some() => Assist::Rest,
+                    "rest" => Assist::Rest,
+                    a if crate::compagno::finta(st, a).is_some() => if matches!(a, "puntini" | "pioggia") { Assist::Punto } else { Assist::Rest },
                     "timer" => {
                         st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: false });
                         Assist::Timer
@@ -421,10 +429,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "volume" => Assist::Volume,
                     "next" => Assist::Next,
                     "note" => Assist::Note,
-                    "disk" => {
-                        st.disk = Some((18 << 30, 476 << 30));
-                        Assist::Disk
-                    }
                     "screen" => Assist::Screen,
                     "day" | "week" => {
                         let day = st.today();
@@ -443,26 +447,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
-                    "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender, failed: false, hello: None }),
-                    "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
-                    "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
+                    "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender, failed: false }),
                     "code" => {}
                     "idle" => {}
                     "copied" => st.code = st.code.take().map(|c| Code { copied: true, ..c }),
-                    "failed" | "hello" => {
-                        st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender, failed: mode == "failed", hello: Some(soon) })
-                    }
-                    "disk" => st.disk = Some((18 << 30, 476 << 30)),
+                    "failed" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender, failed: true }),
                     "two" => {
                         st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: false });
-                        st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender, failed: false, hello: None });
+                        st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender, failed: false });
                     }
                     "volume" => st.volume_until = Some(soon),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
                 }
-                st.cfg.alerts.agents = Agents::All;
-                st.cfg.bar.live = matches!(mode, "music" | "agent" | "agents");
                 if mode != "next" {
                     (st.events, st.own) = (vec![], vec![]);
                 }
@@ -472,9 +469,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 if mode == "next" {
                     st.events[0].start = st.now + 720;
                 }
-                if matches!(mode, "punto" | "ciak") {
-                    crate::compagno::finta(st, if mode == "ciak" { "gira" } else { "puntini" });
-                    st.comp.forte = crate::compagno::forte(st);
+                if matches!(mode, "puntini" | "pioggia" | "scena") {
+                    crate::compagno::finta(st, mode);
+                    (st.comp.sole, st.comp.fino) = (mode == "scena", Some(soon));
                 }
                 What::Island(Island::Pill)
             }
@@ -614,7 +611,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
     Ok(())
 }
 
-fn new_version(newer: bool) -> Update {
+pub fn new_version(newer: bool) -> Update {
     let own = Version::own();
     let item = |t: &str| Note::Item(t.into());
     let notes = vec![
@@ -627,11 +624,7 @@ fn new_version(newer: bool) -> Update {
     ];
     let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
     let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
-    Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
-}
-
-fn agent(title: &str, phase: Phase) -> Agent {
-    Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
+    Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)), refused: None, before: Some("1.2.0".into()) }
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
@@ -647,6 +640,15 @@ fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
 pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     let mut out = Out::default();
     p.inner(r, |p| {
+        // The sea lies under the page: it is asked for first, and painted before the rest.
+        p.clip(Rect::default());
+        let mut ui = Ui::new(p, st, ctx);
+        views::draw(&mut ui, w);
+        let sotto: Vec<_> = ui.out.sprites.into_iter().filter(|s| s.heads()).collect();
+        p.unclip();
+        for s in &sotto {
+            p.inside(rect(0.0, 0.0, r.w, r.h), views::radius(w), || draw_sprite(p, &st.pal, &s.draw, s.r));
+        }
         let mut ui = Ui::new(p, st, ctx);
         if matches!(w, What::Quick(q) if views::quick::fills(*q) && *q != Quick::Music) {
             let r = ui.p.area().inset(views::trova::PAD, views::trova::PAD);
@@ -665,8 +667,8 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         if let Some((r, h)) = out.body {
             p.clip(r);
-            // What is being written is seen at its end.
-            let y = if out.tail { (h - r.h).max(0.0) } else { 0.0 };
+            // With `fondo`, to look at the lower part of a long page.
+            let y = if std::env::args().any(|a| a == "fondo") { (h - r.h).max(0.0) } else { 0.0 };
             p.inner(rect(r.x, r.y - y, r.w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
@@ -681,10 +683,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
             p.unclip();
         }
         for s in &out.sprites {
-            if s.heads() {
-                // The glass cuts it.
-                p.inside(rect(0.0, 0.0, r.w, r.h), views::radius(w), || draw_sprite(p, &st.pal, &s.draw, s.r));
-            } else {
+            if !s.heads() {
                 draw_sprite(p, &st.pal, &s.draw, s.r);
             }
         }
@@ -947,6 +946,13 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     ];
     st.linked = true;
     st.who.name = "Ada".into();
+    st.macchina = "Windows 26200\nSchermo: 1920×1080 125%".into();
+    st.negati = vec![0];
+    st.calendars = [("Università", 0x3f51b5, false), ("Famiglia", 0x33b679, false), ("Festività", 0xf4511e, true)]
+        .into_iter()
+        .zip(1..)
+        .map(|((n, color, others), id)| crate::personal::Calendario { name: n.into(), look: smooth_core::config::Aspetto { id, color, others } })
+        .collect();
     st.who.renewal = Some(Date::new(day.y, 3, 9));
     st.photo = os::image::load(&crate::personal::photo().to_string_lossy(), 640).ok().map(|p| Bitmap::new(p.w, p.h, p.bgra));
     st.claude_there = true;
@@ -1002,16 +1008,15 @@ mod tests {
         };
         let gfx = Gfx::new()?;
         for (w, h) in [(29.0, 29.0), (300.0, 104.0)] {
-            let mut sea = Sea::new(&gfx, w, h, 1.5)?;
+            let mut sea = Sea::new(&gfx, w, h, 1.5, Mood::Calm)?;
             // Once the wide one ran over the greeting below it.
             if w > h {
                 let cut = sea.root.Children()?.into_iter().next().unwrap();
                 assert!(cut.Clip()?.cast::<windows::UI::Composition::InsetClip>().is_ok());
                 assert!((cut.Offset()?.Y + cut.Size()?.Y - h * 1.5).abs() < 0.01);
             }
-            sea.unfold(true, Some(smooth_motion::Spring::new(15.0, 0.78)))?;
-            sea.dive()?;
-            for m in [Mood::Pensa, Mood::Soon(20), Mood::Soon(9), Mood::Music, Mood::Happy, Mood::Hello, Mood::No, Mood::Calm] {
+            sea.sorge(h)?;
+            for m in [Mood::Sole, Mood::Soon(20), Mood::Soon(9), Mood::Tempo(40), Mood::Volume(90), Mood::Volume(10), Mood::Vuoto, Mood::Calm] {
                 sea.mood(m, true)?;
                 sea.rise(true, true)?;
                 sea.rise(false, true)?;

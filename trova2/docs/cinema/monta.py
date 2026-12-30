@@ -92,6 +92,9 @@ CENTRO = lambda w, h: Camera([(-1, .1, .5, 1, 1.4755)], w, h)
 def companion():
     w, h = 1200, 560
     salva(inquadra('companion', CENTRO(w, h), w, h, 22), 'companion.webp', q=78, ferma=230)
+def risposte():
+    w, h = 1200, 720
+    salva(inquadra('risposte', CENTRO(w, h), w, h, 22), 'conversazione.webp', q=78, ferma=150)
 def pannello():
     w, h = 400, 744
     salva(affianca([inquadra(n, Camera([(-1, .1, 0, .5, 1)], w, h), w, h, 18) for n in ('apre', 'rete', 'misure')], 1240, h, [(0, 0), (420, 0), (840, 0)]), 'pannello.webp', ferma=130)
@@ -105,11 +108,11 @@ def giornata():
 def umori():
     w = 348
     m = tondo(240, 240, 120)
-    fr = list(leggi('umori', w * 6, w))
-    for i, n in enumerate(('calmo', 'musica', 'fatto', 'ciao', 'tra-poco', 'no')):
+    fr = list(leggi('umori', w * 3, w))
+    for i, n in enumerate(('calmo', 'novita', 'tra-poco')):
         def g():
             for f in fr:
                 im = f.resize((240, 240), Image.LANCZOS, (i * w + 1, 1, (i + 1) * w - 1, w - 1)).convert('RGBA'); im.putalpha(m); yield im
         salva(g(), f'companion-{n}.webp', q=82, ferma=80)
 if __name__ == '__main__':
-    for n in sys.argv[1:] or ['companion', 'pannello', 'cerca', 'giornata', 'umori']: globals()[n]()
+    for n in sys.argv[1:] or ['companion', 'risposte', 'pannello', 'cerca', 'giornata', 'umori']: globals()[n]()

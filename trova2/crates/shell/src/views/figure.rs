@@ -40,16 +40,12 @@ pub enum Figura {
     /// How much of the disk is taken, and in words how much and of what.
     Vasca(f32, String, String),
     Carica(f32),
-    /// What leaves the computer: its name and the text.
+    /// A text on a sheet of its own, with its name.
     Fogli(Vec<(String, String)>),
-    /// The place of an answer that is still to come.
-    Attesa,
     /// Longer than its place it scrolls. On a sheet of its own if it is to be used elsewhere.
     Prosa(String, bool),
     Campi(Vec<(String, String)>),
     Scelte(Vec<(String, Act)>),
-    /// Sign, words, and whether it is what happens in the end.
-    Filo(Vec<(char, String, bool)>),
 }
 
 const W: f32 = super::assist::W - 2.0 * super::assist::PAD;
@@ -64,14 +60,11 @@ const BARRA: f32 = 34.0;
 const VASCA: f32 = 96.0;
 const PILA: f32 = 34.0;
 const SCELTA: f32 = 38.0;
-const NODO: f32 = 30.0;
-const PASSO: f32 = 22.0;
 /// The size of words that are read, and the most of them that is seen at once.
 const LEGGE: f32 = 13.5;
 const LUNGO: f32 = 235.0;
 /// So little of a long answer is not worth scrolling for.
 const POCO: f32 = 30.0;
-
 fn alto(sh: &Shared, t: &str, size: f32, w: f32) -> f32 {
     sh.measure(t, size, 400, Some(w)).1.ceil()
 }
@@ -103,14 +96,12 @@ pub fn altezza(sh: &Shared, f: &Figura) -> f32 {
         Figura::Vasca(..) => VASCA,
         Figura::Carica(_) => PILA,
         Figura::Fogli(v) => v.iter().map(|(n, t)| foglio(sh, n, t) + 20.0 + if n.is_empty() { 0.0 } else { 18.0 } + 6.0).sum::<f32>() - 6.0,
-        Figura::Attesa => 54.0,
         Figura::Prosa(t, su) => prosa(sh, t, *su).0 + if *su { 20.0 } else { 0.0 },
         Figura::Campi(v) => {
             let w = W - nomi(sh, v) - 14.0;
             v.iter().map(|c| alto(sh, &c.1, LEGGE, w) + 7.0).sum::<f32>() - 7.0
         }
         Figura::Scelte(v) => v.len() as f32 * (SCELTA + 6.0) - 6.0,
-        Figura::Filo(v) => v.len() as f32 * (NODO + PASSO) - PASSO,
     }
 }
 
@@ -139,14 +130,14 @@ fn colonna(ui: &mut Ui, r: Rect, col: Option<Color>) {
     let q = rect(r.x, r.y, r.w, r.h + 8.0);
     match col {
         Some(c) => ui.p.fill(q, 3.0, c),
-        None => ui.p.fill_gradient(q, 3.0, &[(0.0, AZZURRO), (1.0, BLU)], false),
+        None => ui.p.fill(q, 3.0, ui.c.accent),
     }
     ui.p.unclip();
 }
 fn barra(ui: &Ui, r: Rect, v: f32, q: f32) {
     ui.p.fill(r, q, ui.c.track);
     if v > 0.0 {
-        ui.p.fill_gradient(rect(r.x, r.y, (r.w * v).clamp(r.h.min(8.0), r.w), r.h), q, &[(0.0, AZZURRO), (1.0, BLU)], true);
+        ui.p.fill(rect(r.x, r.y, (r.w * v).clamp(r.h.min(8.0), r.w), r.h), q, ui.c.accent);
     }
 }
 
@@ -157,6 +148,8 @@ pub fn figura(ui: &mut Ui, mut a: Rect, f: &Figura) {
     let t = |dopo: f32| passo.as_ref().map_or(1.0, |p| p(dopo)).clamp(0.0, 1.06);
     match f {
         Figura::Giornata(v) => {
+            // What was asked for stands out among the others.
+            let cercata = v.iter().any(|r| r.spenta);
             for (i, r) in v.iter().enumerate() {
                 if i > 0 {
                     let q = a.cut_top(if r.libere > 0 { LIBERE } else { TRA });
@@ -173,8 +166,8 @@ pub fn figura(ui: &mut Ui, mut a: Rect, f: &Figura) {
                 let sfuma = |x: Color| x.alpha(x.a * k);
                 ui.right(&r.ora, rect(q.x, q.y, 40.0, 19.0), 12.5, 400, sfuma(c.text));
                 let h = RIGA * t(0.05 * i as f32).min(1.0);
-                ui.p.fill(rect(q.x + 50.0, q.y, 3.0, h), 1.5, sfuma(r.col));
-                ui.text(&r.titolo, rect(q.x + 63.0, q.y, q.w - 63.0, 19.0), 13.5, 400, sfuma(c.text));
+                ui.p.fill(rect(q.x + 50.0, q.y, 3.0, h), 1.5, if cercata && !r.spenta { ARANCIO } else { sfuma(r.col) });
+                ui.text(&r.titolo, rect(q.x + 63.0, q.y, q.w - 63.0, 19.0), 13.5, if cercata && !r.spenta { 600 } else { 400 }, sfuma(c.text));
                 ui.text(&r.sotto, rect(q.x + 63.0, q.y + 19.0, q.w - 63.0, 16.0), 11.5, 400, sfuma(c.dim));
             }
         }
@@ -271,7 +264,7 @@ pub fn figura(ui: &mut Ui, mut a: Rect, f: &Figura) {
             };
             ui.p.inside(a, 8.0, || {
                 ui.p.vector(&onda(su), (0.0, 0.0), None, if poco { ARANCIO } else { AZZURRO });
-                ui.p.vector(&onda(su + 9.0), (0.0, 0.0), None, BLU);
+                ui.p.vector(&onda(su + 9.0), (0.0, 0.0), None, FONDALE);
             });
             let r = rect(a.x + 12.0, a.bottom() - 28.0, a.w - 24.0, 18.0);
             // An empty disk is a low sea: the words stand above it.
@@ -298,19 +291,6 @@ pub fn figura(ui: &mut Ui, mut a: Rect, f: &Figura) {
                 ui.p.clip(q);
                 ui.para(testo, q, 13.0, c.text);
                 ui.p.unclip();
-            }
-        }
-        Figura::Attesa => {
-            // A light goes over them, one after the other.
-            let t = st.comp.mostra.filter(|_| st.look.animations).map(|t| t.elapsed().as_secs_f32());
-            for (i, k) in [1.0, 0.92, 0.58].into_iter().enumerate() {
-                let r = a.cut_top(20.0);
-                let q = rect(r.x, r.y + 3.0, r.w * k, 9.0);
-                ui.p.fill(q, 4.5, c.track);
-                if let Some(t) = t {
-                    let luce = 0.5 - 0.5 * (t * 3.2 - 0.8 * i as f32).cos();
-                    ui.p.fill(q, 4.5, c.accent.alpha(0.3 * luce));
-                }
             }
         }
         Figura::Prosa(testo, su) => {
@@ -345,31 +325,13 @@ pub fn figura(ui: &mut Ui, mut a: Rect, f: &Figura) {
                 ui.spot(r, nome, 8.0, act.clone());
             }
         }
-        Figura::Filo(v) => {
-            for (i, (glyph, testo, fine)) in v.iter().enumerate() {
-                if i > 0 {
-                    let q = a.cut_top(PASSO);
-                    let h = (PASSO - 6.0) * t(0.15).min(1.0);
-                    ui.p.fill_gradient(rect(q.x + NODO / 2.0 - 1.0, q.y + 3.0, 2.0, h), 1.0, &[(0.0, CELESTE), (1.0, ARANCIO)], false);
-                }
-                let mut r = a.cut_top(NODO);
-                let n = r.cut_left(NODO);
-                if *fine {
-                    ui.p.fill(n, NODO / 2.0, ARANCIO);
-                } else {
-                    ui.p.fill_slant(n, NODO / 2.0, CELESTE, BLU);
-                }
-                ui.p.icon(*glyph, n, 14.0, if *fine { INCHIOSTRO } else { Color::WHITE });
-                r.cut_left(12.0);
-                ui.text(testo, r, 13.5, 400, c.text);
-            }
-        }
     }
 }
 /// The long answer, scrolled.
 pub fn body(ui: &mut Ui) {
     let (st, a) = (ui.st, ui.p.area());
     let Some(super::carta::Mezzo::Figure(v)) = st.comp.carta.as_ref().map(|c| &c.mezzo) else { return };
+    ui.c = super::risposte::mare(ui.c);
     if let Some(Figura::Prosa(t, su)) = v.iter().find(|f| matches!(f, Figura::Prosa(..))) {
         ui.p.text(t, rect(a.x, a.y, largo(*su), a.h + 4.0), smooth_compose::painter::TextStyle { size: LEGGE, weight: 400, align: Align::Left, color: ui.c.text, wrap: true });
     }

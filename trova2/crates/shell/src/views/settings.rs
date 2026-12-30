@@ -4,7 +4,9 @@ use super::trova::due;
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
+use crate::foto::{Fai, Lavoro};
 use smooth_core::config::*;
+use smooth_core::foto::{Taglio, ABOVE, CARD_H};
 use smooth_core::i18n::{plural, tr};
 use smooth_core::release::Version;
 use smooth_core::usage::seats;
@@ -22,15 +24,17 @@ const ROW_RADIUS: f32 = 14.0;
 
 fn page(p: Page) -> (char, &'static str) {
     match p {
+        Page::You => (g::PERSON, due("Nome e foto", "Name and photo")),
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
-        Page::Ai => (g::BOLT, tr("AI limits")),
-        Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
+        Page::Ai => (g::BOLT, due("Assistente", "Assistant")),
+        Page::Feeds => (g::GLOBE, tr("Weather, accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
+        Page::Help => (g::HELP, due("Aiuto", "Help")),
         Page::About => (g::INFO, tr("About")),
     }
 }
@@ -82,8 +86,8 @@ pub fn body(ui: &mut Ui, p: Page) {
     rows(&mut List { ui, a, dry: false }, p);
 }
 
-struct List<'u, 'a, 'p> {
-    ui: &'u mut Ui<'a, 'p>,
+pub struct List<'u, 'a, 'p> {
+    pub ui: &'u mut Ui<'a, 'p>,
     a: Rect,
     dry: bool,
 }
@@ -91,7 +95,7 @@ struct List<'u, 'a, 'p> {
 type Pick<'x> = (&'x str, bool, Change);
 
 impl List<'_, '_, '_> {
-    fn section(&mut self, s: &str) {
+    pub fn section(&mut self, s: &str) {
         self.a.cut_top(8.0);
         let r = self.a.cut_top(28.0);
         if !self.dry {
@@ -99,7 +103,7 @@ impl List<'_, '_, '_> {
         }
     }
     /// Inline controls use the padded content area. A switch uses the entire card.
-    fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+    pub fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
     }
     fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
@@ -148,11 +152,25 @@ impl List<'_, '_, '_> {
         self.ui.p.icon(g::DOWN, rect(r.right() - 30.0, r.y, 20.0, r.h), 12.0, self.ui.c.dim);
         self.ui.button(r.inset(0.0, 0.0), None, label, Kind::Normal, Act::Open(What::Menu(menu))).detail = title.into();
     }
-    fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
+    pub fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
         if let Some(q) = self.row(title, sub, w) {
             self.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, label, Kind::Normal, act).detail =
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
+        }
+    }
+    /// Several in a row, the first at the left.
+    fn buttons(&mut self, title: &str, items: &[(&str, Act)]) {
+        self.pair(title, "", items);
+    }
+    pub fn pair(&mut self, title: &str, sub: &str, items: &[(&str, Act)]) {
+        let wide: Vec<f32> = items.iter().map(|i| self.ui.p.measure(i.0, 13.0, 600) + 32.0).collect();
+        let w = wide.iter().sum::<f32>() + 8.0 * (items.len() - 1) as f32;
+        let Some(q) = self.row(title, sub, w) else { return };
+        let mut x = q.right() - w;
+        for ((label, act), w) in items.iter().zip(wide) {
+            self.ui.button(rect(x, q.cy() - 16.0, w, 32.0), None, label, Kind::Normal, act.clone()).detail = title.into();
+            x += w + 8.0;
         }
     }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
@@ -164,7 +182,14 @@ impl List<'_, '_, '_> {
             }
         }
     }
-    fn note(&mut self, s: &str) {
+    /// A field as wide as the page.
+    pub fn wide(&mut self, f: Field, hint: &str) {
+        let r = self.a.cut_top(56.0).inset(0.0, 6.0);
+        if !self.dry {
+            self.ui.field(r, f, hint, Some(g::SEARCH), 14.0);
+        }
+    }
+    pub fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
         let r = self.a.cut_top(h + 12.0);
@@ -183,7 +208,7 @@ macro_rules! picks {
 /// In a word, and in a few.
 pub fn voice(v: Voice) -> (&'static str, &'static str) {
     match v {
-        Voice::Speak => (due("Parla", "Speaks"), due("Parla nella pillola", "Speaks in the pill")),
+        Voice::Speak => (due("Parla", "Speaks"), due("Parla nel companion", "Speaks in the pill")),
         Voice::Count => (due("Numerino", "Number"), due("Solo il numerino", "Only a number")),
         Voice::Mute => (due("Muta", "Mute"), due("Muta", "Mute")),
     }
@@ -211,13 +236,13 @@ fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     match p {
+        Page::You => you(l),
         Page::General => {
             l.section(tr("Basics"));
             let all = smooth_core::i18n::locales();
             let label = smooth_core::i18n::find(&cfg.general.language).map_or(tr("Auto"), |l| l.name());
             let widest = all.iter().map(|l| l.name()).chain([tr("Auto")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
             l.select(tr("Language"), "", label, widest, Menu::Language);
-            l.field(tr("What to call you"), "", Field::Name, st.name());
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
@@ -293,13 +318,14 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), due("Per le app chiuse; quelle aperte mostrano le finestre", "For closed apps; open ones show their windows"), cfg.bar.labels, |c| c.bar.labels ^= true);
             l.toggle(due("Comandi della musica nelle anteprime", "Music controls in previews"), due("Passando sull'icona di un'app che suona", "When pointing at the icon of an app that plays"), cfg.home.media, |c| c.home.media ^= true);
-            l.toggle(due("Trascinare sull'assistente", "Dragging onto the assistant"), due("Lasciaci cadere un file: lo alleggerisce, lo trasforma o lo tiene", "Drop a file on it: it is made lighter, turned into another kind or kept"), cfg.home.stash, |c| c.home.stash ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
             }
         }
         Page::Search => {
+            l.section("Start");
+            l.button(due("Le due card in basso", "The two cards at the bottom"), due("Si apre Start e scegli lì cosa mettere", "Start opens and you choose there"), due("Personalizza", "Customise"), Act::Vetrina(Some(0)));
             l.section(tr("Search"));
             l.pick(
                 tr("Search the web with"),
@@ -318,7 +344,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Alerts => {
             l.section(due("Chi può parlarti", "Who may speak to you"));
             l.note(due(
-                "Parla: nella pillola e con il numerino. Numerino: solo un numero sull'icona nella barra. Muta: solo nell'elenco. Codici, chiamate e sveglie passano sempre.",
+                "Parla: nel companion e con il numerino. Numerino: solo un numero sull'icona nella barra. Muta: solo nell'elenco. Codici, chiamate e sveglie passano sempre.",
                 "Speaks: in the pill and with a number. Number: only a number on its icon in the bar. Mute: only in the list. Codes, calls and alarms always come through.",
             ));
             l.pick(due("Un'app nuova", "A new app"), due("Finché non scegli tu", "Until you choose"), picks!(cfg.alerts.others, alerts.others; voice(Voice::Speak).0 => Voice::Speak, voice(Voice::Count).0 => Voice::Count, voice(Voice::Mute).0 => Voice::Mute));
@@ -339,12 +365,12 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(due("Eventi in arrivo", "Events about to begin"), due("Da 15 minuti prima", "From 15 minutes before"), cfg.alerts.events, |c| c.alerts.events ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
-            l.toggle(due("File scaricati", "Downloads"), due("A scaricamento finito la pillola lo dice, per aprirlo", "The pill tells when a download is complete, to open it"), cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
+            l.toggle(due("File scaricati", "Downloads"), due("A scaricamento finito li ritrovi con Win + V", "When complete they are there with Win + V"), cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
             l.section("T3 Code");
             l.pick(
                 tr("Agents"),
-                if st.found.t3.is_some() { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
-                picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
+                if st.found.t3.is_some() { due("L'icona si accende se uno ti aspetta", "Its icon lights up when one waits for you") } else { tr("T3 Code is not on this computer") },
+                picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed),
             );
             if st.notes_denied {
                 l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
@@ -387,6 +413,29 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
         }
         Page::Ai => {
+            let ora = Chi::scelto(cfg.ai.ask, st.claude_there);
+            // One of them answers: a button to choose it, not a switch, which would look as if several could be on.
+            let uno = |l: &mut List, chi: Chi, sub: &str| {
+                if ora == chi {
+                    if let Some(q) = l.row(chi.nome(), sub, 90.0) {
+                        l.ui.right(due("In uso", "In use"), q, 13.0, 600, l.ui.c.accent);
+                    }
+                } else {
+                    l.button(chi.nome(), sub, tr("Choose"), Act::Set(Rc::new(move |c| c.ai.ask = Some(chi))));
+                }
+            };
+            l.section(due("Risponde dentro il companion", "Answers inside the companion"));
+            if st.claude_there {
+                uno(l, Chi::ClaudeCode, due("Serve un abbonamento a Claude", "Needs a Claude subscription"));
+            } else {
+                l.button("Claude Code", due("Non è su questo PC. Serve un abbonamento a Claude", "Not on this PC. Needs a Claude subscription"), due("Cos'è", "What it is"), Act::Url("https://claude.com/claude-code".into()));
+            }
+            l.section(due("Si apre nel browser", "Opens in the browser"));
+            uno(l, Chi::DuckAi, due("Gratis, senza account. La domanda arriva già scritta", "Free, no account. The question arrives written"));
+            uno(l, Chi::ChatGpt, due("La domanda arriva già scritta", "The question arrives written"));
+            for chi in [Chi::Gemini, Chi::Copilot, Chi::Claude] {
+                uno(l, chi, due("La domanda la incolli tu", "You paste the question"));
+            }
             l.section(tr("Where the numbers come from"));
             match st.found.t3 {
                 Some(n) => {
@@ -399,7 +448,7 @@ fn rows(l: &mut List, p: Page) {
             }
             let (now, sub) = match (cfg.ai.claude, st.claude_ready, st.found.claude) {
                 (true, true, _) => (Claude::Code, tr("Connected: limits update while you use it")),
-                (true, _, true) => (Claude::App, tr("Claude Code also tells when limits start over")),
+                (true, _, true) => (Claude::App, tr("Also tells when they start over")),
                 (false, _, true) => (Claude::Off, tr("Nothing is read")),
                 _ => (Claude::Off, tr("Reads your limits from Claude Code, never your account")),
             };
@@ -459,21 +508,12 @@ fn rows(l: &mut List, p: Page) {
             }
             l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
             l.section(tr("Calendars"));
-            for (i, u) in cfg.feeds.calendars.iter().enumerate() {
-                l.button(
-                    &short_url(u),
-                    tr("Refreshes every half hour"),
-                    tr("Remove"),
-                    Act::Set(Rc::new(move |c| {
-                        if i < c.feeds.calendars.len() {
-                            c.feeds.calendars.remove(i);
-                        }
-                    })),
-                );
-            }
+            calendari(l);
             l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
+            l.button(due("Dove trovo l'indirizzo?", "Where is that address?"), due("Google lo chiama «indirizzo segreto in formato iCal»", "Google calls it the “secret address in iCal format”"), due("Mostra", "Show"), Act::Url("https://support.google.com/calendar/answer/37648".into()));
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
+            l.field(due("Rinnovo di Claude", "Claude renews"), due("Il giorno del mese. Compare nella card di Start", "The day of the month. Shown on the card of Start"), Field::Rinnovo, due("Per esempio 9", "For example 9"));
         }
         Page::Privacy => {
             l.section(tr("What stays here"));
@@ -482,11 +522,12 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(due(
-                "Il meteo viene da Open-Meteo; se non scegli una città, la posizione arrotondata va a BigDataCloud per saperne il nome. Solo se li colleghi: calendari, Spotify, contributi GitHub, indirizzi dei limiti AI. Aprendo Start, Claude Code, se c'è, chiede quanto ne hai usato. Le ricerche si aprono nel browser.",
-                "Weather comes from Open-Meteo; unless you choose a town, your rounded location goes to BigDataCloud to learn its name. Only if you connect them: calendars, Spotify, GitHub contributions, addresses of AI limits. When Start opens, Claude Code, if it is there, asks how much of it is used. Web searches open in your browser.",
+                "Il meteo viene da Open-Meteo; se non scegli una città, la posizione arrotondata va a BigDataCloud per saperne il nome. Solo se li colleghi: calendari, Spotify, contributi GitHub, indirizzi dei limiti AI. Quello che chiedi al companion e il PC non sa va a Claude Code, se c'è, e lui può cercare sul web; con la domanda vanno quelle di prima e le sue risposte, finché la pagina è aperta. Un testo copiato parte solo se gli chiedi di quello che hai copiato. Aprendo Start, Claude Code, se c'è, chiede quanto ne hai usato. Una volta al giorno chiede a GitHub se c'è una versione nuova, senza mandare niente di tuo: si spegne in Info. Everything e la voce si scaricano solo se li vuoi. Le ricerche si aprono nel browser.",
+                "Weather comes from Open-Meteo; unless you choose a town, your rounded location goes to BigDataCloud to learn its name. Only if you connect them: calendars, Spotify, GitHub contributions, addresses of AI limits. What you ask the companion and this PC does not know goes to Claude Code, if it is there, and it may search the web; along with a question go the ones before it and its answers, while the page is open. A copied text leaves only if you ask about what you copied. When Start opens, Claude Code, if it is there, asks how much of it is used. Once a day it asks GitHub for a new version and sends nothing of yours: turn that off under About. Everything and the voice are fetched only if you want them. Web searches open in your browser.",
             ));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
+        Page::Help => super::aiuto::draw(l),
         Page::About => {
             l.section(smooth_core::APP);
             let u = &st.update;
@@ -494,13 +535,135 @@ fn rows(l: &mut List, p: Page) {
             match (&u.stage, u.newer()) {
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
                 (_, Some(r)) => l.button(&title, &tr("Swoon {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
-                // Swoon does not look by itself yet, so it does not say that it does.
-                _ => l.button(&title, due("Swoon non si aggiorna ancora da solo", "Swoon does not update itself yet"), due("Vedi le versioni", "See the versions"), Act::Url(RELEASES.into())),
+                (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
+                (Stage::Failed(e), _) => l.button(&title, e, due("Cerca ora", "Look now"), Act::LookForUpdate),
+                _ => {
+                    let when = u.looked.map(|t| st.today().days() - smooth_core::date::Date::of(t).days());
+                    let sub = match when {
+                        Some(0) => due("È l'ultima. Cercata oggi", "The newest. Looked today").to_string(),
+                        Some(1) => due("È l'ultima. Cercata ieri", "The newest. Looked yesterday").to_string(),
+                        Some(n) => due("Cercata {} giorni fa", "Looked {} days ago").replace("{}", &n.to_string()),
+                        None => due("Non ho ancora cercato", "Not looked yet").to_string(),
+                    };
+                    l.button(&title, &sub, due("Cerca ora", "Look now"), Act::LookForUpdate)
+                }
             }
+            let now = cfg.general.updates;
+            l.pick(due("Aggiornamenti", "Updates"), due("Chiede a GitHub una volta al giorno", "Asks GitHub once a day"), picks!(now, general.updates;
+                due("Da soli", "By themselves") => Updates::Auto,
+                due("Avvisami", "Tell me") => Updates::Tell,
+                due("Mai", "Never") => Updates::Never
+            ));
+            if let Some(v) = u.before.as_ref().filter(|_| !u.busy()) {
+                l.button(due("Torna alla versione di prima", "Go back to the version before"), &due("Era la {}. Le tue cose restano", "It was {}. Your things stay").replace("{}", v), due("Torna", "Go back"), Act::GoBack);
+            }
+            l.button(due("Novità di ogni versione", "What is new in each version"), "", due("Leggi", "Read"), Act::Url(RELEASES.into()));
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
     }
+}
+
+/// How high the row of a calendar is.
+pub const CALENDARIO: f32 = 50.0;
+/// Each calendar with its colour and whose it is. Dragged up and down, the first counts most.
+fn calendari(l: &mut List) {
+    let st = l.ui.st;
+    let v = &st.calendars;
+    if v.is_empty() {
+        return;
+    }
+    let a = l.a.cut_top(v.len() as f32 * CALENDARIO);
+    // One alone has no order to change.
+    let grip = if v.len() > 1 { 20.0 } else { 0.0 };
+    if v.len() > 1 {
+        l.note(due("I tuoi impegni stanno in cima, quelli di altri sotto. Per cambiare l'ordine prendi una riga dai puntini e trascinala.", "Your events stand first, those of others below. To change the order take a row by its dots and drag it."));
+    }
+    if l.dry {
+        return;
+    }
+    let c = l.ui.c;
+    // The one in the hand is painted over the others.
+    let hand = |id: u64| st.preso.filter(|p| p.0 == id);
+    let mut order: Vec<usize> = (0..v.len()).collect();
+    order.sort_by_key(|i| hand(v[*i].look.id).is_some());
+    for i in order {
+        let (x, id) = (&v[i], v[i].look.id);
+        let off = hand(id).map_or_else(|| st.unfold.value(&format!("cal+{id}")) - st.unfold.value(&format!("cal-{id}")), |p| p.1);
+        let r = rect(a.x, a.y + (i as f32 + off) * CALENDARIO, a.w, CALENDARIO).inset(0.0, 3.0);
+        l.ui.p.fill(r, ROW_RADIUS, if hand(id).is_some() { c.raised } else { c.card });
+        let name = if x.name.is_empty() { cfg_name(st, id) } else { x.name.clone() };
+        let q = r.inset(ROW_PAD, 0.0);
+        l.ui.text(&name, rect(q.x + 34.0 + grip, q.y, q.w - 34.0 - grip - 230.0, q.h), 13.5, 400, c.text);
+        l.ui.spot(r, &format!("{name}, {}", due("trascina per cambiare ordine", "drag to change the order")), ROW_RADIUS, Act::Prendi(id));
+        if grip > 0.0 {
+            let color = if hand(id).is_some() { c.accent } else { c.dim };
+            for n in 0..6 {
+                l.ui.p.circle(q.x + 1.0 + (n % 2) as f32 * 6.0, r.cy() + ((n / 2) as f32 - 1.0) * 6.0, 1.5, color);
+            }
+        }
+        let dot = rect(q.x - 6.0 + grip, r.cy() - 16.0, 32.0, 32.0);
+        l.ui.p.circle(dot.cx(), dot.cy(), 9.0, smooth_core::color::rgb(x.look.color));
+        l.ui.spot(dot, &format!("{}: {name}", due("Cambia colore", "Change the colour")), 16.0, Act::Tinta(id)).tip = Some(due("Cambia colore", "Change the colour").into());
+        l.ui.icon_button(rect(q.right() - 30.0, r.cy() - 15.0, 30.0, 30.0), g::DELETE, tr("Remove"), Act::ViaCalendario(id));
+        let from = l.ui.out.spots.len();
+        l.ui.segments(rect(q.right() - 214.0, r.cy() - 16.0, 176.0, 32.0), &[(due("Miei", "Mine").into(), !x.look.others, Act::DiAltri(id, false)), (due("Di altri", "Others'").into(), x.look.others, Act::DiAltri(id, true))]);
+        l.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = name.clone());
+    }
+}
+/// A calendar that has not said its name.
+fn cfg_name(st: &State, id: u64) -> String {
+    st.cfg.feeds.calendars.iter().find(|u| crate::personal::number(u) == id).map_or_else(|| due("Calendario", "Calendar").into(), |u| short_url(u))
+}
+
+/// The card of Start as it is, and what can be done to the photo on it.
+fn you(l: &mut List) {
+    let st = l.ui.st;
+    l.section(due("Come appare in Start", "How it looks in Start"));
+    // A person reaches out above the card.
+    l.a.cut_top(ABOVE);
+    let r = l.a.cut_top(CARD_H);
+    let there = st.photo.is_some();
+    let choose = Act::Photo(Fai::File(Lavoro::Scegli));
+    if !l.dry {
+        super::start::cover(l.ui, r);
+        let hold = crate::foto::hold(r);
+        if there {
+            let s = l.ui.spot(hold, due("La foto: frecce per spostarla, più e meno per la grandezza", "The photo: arrows move it, plus and minus change its size"), 18.0, Act::Photo(Fai::Inquadra));
+            s.glow = None;
+        } else {
+            l.ui.spot(hold, due("Scegli una foto", "Choose a photo"), 18.0, choose.clone());
+        }
+    }
+    l.a.cut_top(4.0);
+    if !there {
+        l.button(due("La tua foto", "Your photo"), due("Sceglila, o trascinala qui da una cartella", "Choose it, or drag it here from a folder"), due("Scegli una foto", "Choose a photo"), choose);
+    } else {
+        l.note(due("Trascina la foto per spostarla. Con la rotellina la ingrandisci, lì dov'è il mouse.", "Drag the photo to move it. The wheel brings it closer, there where the pointer is."));
+        l.a.cut_top(4.0);
+        let f = st.cfg.photo;
+        if let Some(q) = l.row(due("Grandezza", "Size"), "", 290.0) {
+            let color = l.ui.c.text;
+            l.ui.slider(rect(q.right() - 280.0, q.cy() - 14.0, 214.0, 28.0), f.level(), None, due("Grandezza", "Size"), Slide::Photo);
+            l.ui.right(&format!("{}%", (f.zoom * 100.0).round()), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+        }
+        let cut = |n: &str, t| (n.to_string(), f.taglio == t, Act::Photo(Fai::Taglia(t)));
+        l.choose(
+            due("Taglio", "Cut"),
+            due("Sagoma: per foto senza sfondo", "Cut-out: without a background"),
+            &[cut(due("Tondo", "Round"), Taglio::Tondo), cut(due("Riquadro", "Square"), Taglio::Riquadro), cut(due("Sagoma", "Cut-out"), Taglio::Sagoma)],
+        );
+        l.buttons(due("Raddrizza", "Straighten"), &[
+            (due("Gira", "Turn"), Act::Photo(Fai::File(Lavoro::Gira(6)))),
+            (due("Specchia", "Mirror"), Act::Photo(Fai::File(Lavoro::Gira(2)))),
+            (due("Rimetti al centro", "Centre again"), Act::Photo(Fai::Centra)),
+        ]);
+        l.buttons(due("La tua foto", "Your photo"), &[(due("Cambia", "Change"), choose), (tr("Remove"), Act::Photo(Fai::File(Lavoro::Togli)))]);
+        if f.taglio == Taglio::Sagoma {
+            l.note(due("Per togliere lo sfondo: apri la foto in Paint, «Rimuovi sfondo», e salvala in PNG.", "To remove the background: open the photo in Paint, “Remove background”, and save it as PNG."));
+        }
+    }
+    l.field(tr("What to call you"), "", Field::Name, st.name());
 }
 
 const RELEASES: &str = "https://github.com/FedeTaiola/swoon/releases";
@@ -572,6 +735,10 @@ mod tests {
         owners.extend(src.lines().filter(|l| l.ends_with(&end)).filter_map(|l| Some(l.trim().strip_prefix("let ")?.split(" = &").next()?.to_string())));
         if section == "ai" && (src.contains("&Ai") || src.contains("config::Ai")) {
             owners.extend(["cfg".into(), "ai".into()]);
+        }
+        // The photo works out by itself where it goes.
+        if section == "photo" && src.contains("impl Foto") {
+            owners.push("self".into());
         }
         const WRITES: [&str; 7] = ["^=", ".push(", ".retain(", ".insert(", ".entry(", ".remove(", ".clear("];
         owners.iter().map(|o| format!("{o}.{field}")).any(|what| {

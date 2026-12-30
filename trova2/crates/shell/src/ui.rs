@@ -31,6 +31,7 @@ pub mod g {
     pub const CALENDAR: char = '\u{E787}';
     pub const ADD: char = '\u{E710}';
     pub const DOWNLOAD: char = '\u{E896}';
+    pub const HELP: char = '\u{E897}';
     pub const DELETE: char = '\u{E74D}';
     pub const PIN: char = '\u{E718}';
     pub const UNPIN: char = '\u{E77A}';
@@ -146,7 +147,7 @@ impl Sprite {
     /// The wide sea is the head of its panel, not something that lies on it; so is what stands in its sky. The glass
     /// cuts both while it grows.
     pub fn heads(&self) -> bool {
-        matches!(self.draw, Drawn::Sea(_)) && self.r.w > self.r.h || self.key.starts_with(Self::IN_THE_SKY)
+        matches!(self.draw, Drawn::Sea(m) if self.r.w > self.r.h || matches!(m, Mood::Voce(..))) || self.key.starts_with(Self::IN_THE_SKY)
     }
     pub const IN_THE_SKY: &'static str = "gear";
 }
@@ -168,8 +169,6 @@ pub enum Drawn {
     Sea(Mood),
     /// The cover of a song, and whether an empty one shows the note.
     Cover(Option<Rc<Bitmap>>, bool),
-    /// A slim button that glides when what is above it grows.
-    Button(String, Kind),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -183,7 +182,6 @@ impl PartialEq for Drawn {
             (Drawn::Sign(a, x), Drawn::Sign(b, y)) => a == b && x == y,
             (Drawn::Mark, Drawn::Mark) => true,
             (Drawn::Sea(a), Drawn::Sea(b)) => a == b,
-            (Drawn::Button(a, x), Drawn::Button(b, y)) => a == b && x == y,
             (Drawn::Cover(a, x), Drawn::Cover(b, y)) => {
                 x == y
                     && match (a, b) {
@@ -215,8 +213,6 @@ pub struct Out {
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
-    /// It is still being written: it stays at its end, unless somebody has scrolled away from there.
-    pub tail: bool,
     /// The weeks of the calendar scroll on their own: where, how tall, and where they begin.
     pub grid: Option<(Rect, f32, f32)>,
     pub caret: Option<Rect>,
@@ -260,6 +256,8 @@ pub enum Kind {
     Primary,
     Normal,
     Quiet,
+    /// Dark on the sea of a conversation.
+    Mare,
 }
 
 impl<'a, 'p> Ui<'a, 'p> {
@@ -324,6 +322,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             Kind::Primary => (Color::BLACK.alpha(0.0), self.c.on_fire),
             Kind::Normal => (self.c.track, self.c.text),
             Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
+            Kind::Mare => (smooth_core::tavolozza::FONDALE, Color::WHITE),
         };
         let q = (r.h / 2.0).min(round);
         if matches!(kind, Kind::Primary) {
@@ -514,19 +513,6 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
             p.text(&l.to_string(), q, TextStyle { size: 11.0 * k, weight: 400, align: Align::Right, color: col.alpha(*alpha), wrap: false });
         }
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        Drawn::Button(word, kind) => {
-            let color = match kind {
-                Kind::Primary => c.on_fire,
-                Kind::Normal => c.text,
-                Kind::Quiet => c.dim,
-            };
-            match kind {
-                Kind::Primary => p.fill_slant(r, 8.0, c.fire.0, c.fire.1),
-                Kind::Normal => p.fill(r, 8.0, c.track),
-                Kind::Quiet => {}
-            }
-            p.text(word, r.inset(8.0, 0.0), TextStyle { size: 13.0, weight: 400, align: Align::Center, color, wrap: false });
-        }
         Drawn::Count(n) => count(p, c, *n, r),
         Drawn::Sign(g, col) => p.icon(*g, r, 14.0, *col),
         Drawn::Cover(b, note) => {

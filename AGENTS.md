@@ -22,6 +22,7 @@ La persona con cui parli può non essere un programmatore: parole semplici, i co
 - **Distanza fissa tra i segni della barra**, su ogni schermo e con qualunque numero di app. Quello che va e viene sta a sinistra dell'orologio e non sposta il resto.
 - **Il pannello di sinistra è alto quanto lo schermo** e la sua cornice non cambia; una card aperta la riempie; le misure si cambiano solo in «Misure».
 - **Il companion mostra una cosa sola** alla volta (`State::pill`); onde e sole ci sono sempre.
+- **`docs/companion.html` spiega tutto il companion** a chi vuole saperne di più. Se cambi cosa fa, cosa usa o cosa esce dal PC, aggiorna lì la sezione e la versione nello stesso lavoro. I disegni della pagina sono scritti nella pagina.
 - **Misure in unità, non in pixel,** provate su schermi piccoli e grandi (`--render bar foto.png it dark screen=1366x768`).
 - **Le librerie che qualche edizione di Windows non ha** si caricano per nome, altrimenti il programma non parte.
 - Prove: `cargo test --profile fast --workspace` da `trova2/`.

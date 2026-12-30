@@ -1,23 +1,26 @@
 //! What the companion answers by itself: from the calendar, the screen time, the disk, the battery, the weather and the
 //! limits of Claude, all of it on this computer already. The first line is the answer to what was asked; the picture
-//! below shows why. While an answer is there nothing else is on the page.
-use super::assist::{BUTTON, PAD, W};
-use super::carta::{Mezzo, Piede};
+//! below shows why. Below: how a conversation is laid out, with the words of the user in bubbles on the right and those
+//! of the companion beside its sun.
+use super::assist::{mark, parla_scrivi, tasto, BUTTON, PAD, W};
+use super::carta::Mezzo;
 use super::figure::{altezza, figura, Figura, Riga};
-use super::idea::Idea;
+use super::idea::{Idea, Piede};
 use super::trova::due;
 use crate::compagno::Cosa;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_compose::sea::{Mood, Voce};
 use smooth_core::chiedi::{Cielo, Domanda, Parte, Periodo};
-use smooth_core::color::Color;
+use smooth_core::color::{Color, Palette};
+use smooth_core::config::Chi;
 use smooth_core::date::{minutes, Date};
 use smooth_core::feeds::Sky;
-use smooth_core::i18n::{capital, long_date, percent, plural, span, weekday};
-use smooth_core::quando::{intende, Memo, Quando};
+use smooth_core::i18n::{capital, long_date, percent, span, weekday};
+use smooth_core::quando::intende;
 use smooth_core::tavolozza::*;
-use smooth_core::rect;
+use smooth_core::{rect, Rect};
 
 /// From this chance on it is said to rain.
 pub const PIOVE: f32 = 40.0;
@@ -86,9 +89,9 @@ fn cose(st: &State, day: Date) -> Vec<Cosa1> {
         .events
         .iter()
         .filter(|e| e.start < b && e.end.max(e.start + 1) > a)
-        .map(|e| Cosa1 { da: e.start.max(a), a: e.end, tutto: e.all_day || e.start < a && e.end >= b, titolo: e.title.clone(), posto: e.place.clone(), col: if e.color == 0 { CELESTE } else { smooth_core::color::rgb(e.color) } })
+        .map(|e| Cosa1 { da: e.start.max(a), a: e.end, tutto: e.all_day || e.start < a && e.end >= b, titolo: e.title.clone(), posto: e.place.clone(), col: if e.color == 0 { AZZURRO } else { smooth_core::color::rgb(e.color) } })
         .collect();
-    v.extend(st.own.iter().filter(|e| e.start >= a && e.start < b).map(|e| Cosa1 { da: e.start, a: e.start, tutto: false, titolo: e.title.clone(), posto: String::new(), col: CELESTE }));
+    v.extend(st.own.iter().filter(|e| e.start >= a && e.start < b).map(|e| Cosa1 { da: e.start, a: e.start, tutto: false, titolo: e.title.clone(), posto: String::new(), col: AZZURRO }));
     v.sort_by(|x, y| (!x.tutto, x.da, &x.titolo).cmp(&(!y.tutto, y.da, &y.titolo)));
     // What is over by now is of no interest.
     v.retain(|e| day != st.today() || e.tutto || e.a.max(e.da + 1) > st.now);
@@ -358,6 +361,8 @@ fn tempo(st: &State, app: Option<&str>, periodo: Periodo) -> Option<Idea> {
 fn tondi(n: u64) -> String {
     bytes(n).replace(",0 ", " ").replace(".0 ", " ")
 }
+/// How much is recorded in a second: a good film in Full HD, sound included.
+const AL_SECONDO: u64 = 2_500_000;
 fn spazio(st: &State, pieno: bool) -> Option<Idea> {
     let (free, total) = st.disk?;
     let poco = st.disk_full();
@@ -366,7 +371,7 @@ fn spazio(st: &State, pieno: bool) -> Option<Idea> {
         (true, false) => due("No, restano {}", "No, {} are left"),
         _ => due("{} liberi", "{} free"),
     };
-    let min = super::carta::minuti_di_video(free);
+    let min = (free / AL_SECONDO / 60) as i64;
     let video = match min / 60 {
         0 => due("{} minuti", "{} minutes").replace("{}", &min.to_string()),
         1 => due("un'ora", "one hour").into(),
@@ -429,75 +434,40 @@ pub fn risposta(st: &State, d: &Domanda) -> Option<Idea> {
 
 /// How much of Claude is left has to be asked for first.
 pub fn guarda() -> Idea {
-    Idea { mood: smooth_compose::sea::Mood::Pensa, ..carta(due("Guardo quanto resta", "Looking how much is left").into(), String::new(), vec![Figura::Attesa]) }
+    Idea { id: PENSA.into(), title: due("Guardo quanto resta", "Looking how much is left").into(), ..Default::default() }
 }
 
-// Reminders.
-
-pub fn promemoria(st: &State, m: &Memo) -> Idea {
-    let (g, detto) = match &m.quando {
-        Quando::Apro(_) => (g::WINDOW, crate::compagno::quando_detto(&m.quando)),
-        Quando::Casa => (g::HOME, crate::compagno::quando_detto(&m.quando)),
-        Quando::Caricatore => (g::BOLT, crate::compagno::quando_detto(&m.quando)),
-        Quando::Torno => (g::SCREEN, crate::compagno::quando_detto(&m.quando)),
-        Quando::Alle(t) => (g::TIMER, due("Alle {}", "At {}").replace("{}", &st.clock(minutes(*t)))),
-    };
-    Idea {
-        id: "tengo a mente".into(),
-        title: due("Te lo ricordo", "I will remind you").into(),
-        mood: smooth_compose::sea::Mood::Hello,
-        no: Some((due("Togli", "Remove"), Act::Comp(Cosa::Dimentica(m.clone())))),
-        mezzo: Mezzo::Figure(vec![Figura::Filo(vec![(g, detto, false), (g::BELL, m.cosa.clone(), true)])]),
-        ..Default::default()
+/// Things the computer has by the name that was written.
+pub fn intendi(v: Vec<(String, Act)>) -> Idea {
+    carta(due("Cerchi questo?", "Do you mean this?").into(), String::new(), vec![Figura::Scelte(v)])
+}
+pub fn conto(r: &str) -> Idea {
+    Idea { number: true, yes: (due("Copia", "Copy"), Act::Copy(r.replace(' ', ""))), ..carta(r.into(), String::new(), vec![]) }
+}
+/// What is worth knowing of each before one is chosen.
+pub fn come(chi: Chi) -> &'static str {
+    match chi {
+        Chi::ClaudeCode => due("Risponde qui", "Answers here"),
+        Chi::DuckAi => due("Senza account", "No account"),
+        Chi::ChatGpt => due("Nel browser", "In the browser"),
+        Chi::Gemini | Chi::Copilot | Chi::Claude => due("La domanda si incolla", "You paste it"),
     }
 }
-/// What is known, but not when.
-pub fn che_momento(cosa: &str) -> Idea {
-    let v = [
-        (due("Quando torno a casa", "When I get home"), Quando::Casa),
-        (due("Quando attacco il caricatore", "When I plug in the charger"), Quando::Caricatore),
-        (due("Quando torno al PC", "When I am back at the PC"), Quando::Torno),
-    ];
-    Idea { id: "quando?".into(), ..carta(due("Quando?", "When?").into(), cosa.into(), vec![Figura::Scelte(v.into_iter().map(|(t, q)| (t.into(), Act::Comp(Cosa::Ricorda(q, cosa.into())))).collect())]) }
-}
-/// Without Claude: what can be asked instead.
-pub fn non_so() -> Idea {
-    let v = [due("Cosa ho domani?", "What do I have tomorrow?"), due("Che tempo fa?", "What is the weather like?"), due("Quanto spazio ho?", "How much space do I have?")];
-    Idea { id: "non so".into(), ..carta(due("Questa non la so", "I do not know that one").into(), due("Senza Claude rispondo su queste", "Without Claude I can answer these").into(), vec![Figura::Scelte(v.into_iter().map(|t| (t.into(), Act::Comp(Cosa::Chiedi(t.into())))).collect())]) }
-}
-
-// Claude.
-
-/// It is for somebody else: may Claude have it? Says what leaves the computer.
-pub fn chiede_claude(domanda: &str, testo: Option<String>) -> Idea {
-    let quante = domanda.split_whitespace().count();
-    let sua = due("La tua domanda", "Your question");
-    let mut fogli = vec![(if quante > 20 { format!("{sua}, {}", due("{} parole", "{} words").replace("{}", &quante.to_string())) } else { sua.into() }, domanda.to_string())];
-    if let Some(t) = &testo {
-        let n = t.split_whitespace().count();
-        let nome = if n == 1 { due("Il testo, una parola", "The text, one word").into() } else { due("Il testo, {} parole", "The text, {} words").replace("{}", &n.to_string()) };
-        // Enough to know it again.
-        fogli.push((nome, t.split_whitespace().take(60).collect::<Vec<_>>().join(" ")));
-    }
-    Idea {
-        id: "claude?".into(),
-        title: due("Lo chiedo a Claude?", "Shall I ask Claude?").into(),
-        sub: due("Dal PC esce solo questo", "Only this leaves the PC").into(),
-        yes: (due("Chiedi", "Ask"), Act::Comp(Cosa::Claude(domanda.into(), testo))),
-        no: Some((due("No", "No"), Act::Comp(Cosa::Lascia))),
-        mezzo: Mezzo::Figure(vec![Figura::Fogli(fogli)]),
-        ..Default::default()
-    }
-}
+/// Whoever is thinking has this page to itself.
+pub const PENSA: &str = "pensa";
 pub fn pensa() -> Idea {
-    Idea { id: "pensa".into(), title: due("Ci penso", "Thinking").into(), no: Some((due("Ferma", "Stop"), Act::Comp(Cosa::Lascia))), mood: smooth_compose::sea::Mood::Pensa, mezzo: Mezzo::Figure(vec![Figura::Attesa]), ..Default::default() }
+    Idea { id: PENSA.into(), title: due("Sto chiedendo a Claude", "Asking Claude").into(), ..Default::default() }
 }
 /// The question is not lost.
 pub fn claude_tace(domanda: String, testo: Option<String>) -> Idea {
-    Idea { id: "claude no".into(), mood: smooth_compose::sea::Mood::No, yes: (due("Riprova", "Try again"), Act::Comp(Cosa::Claude(domanda, testo))), ..carta(due("Claude non risponde", "Claude does not answer").into(), due("La tua domanda è ancora qui", "Your question is still here").into(), vec![]) }
+    Idea { yes: (due("Riprova", "Try again"), Act::Comp(Cosa::Claude(domanda, testo))), ..carta(due("Claude non risponde", "Claude does not answer").into(), due("Controlla Internet e riprova", "Check the Internet and try again").into(), vec![]) }
 }
 pub fn niente_testo(domanda: &str) -> Idea {
-    Idea { id: "niente testo".into(), yes: (due("Riprova", "Try again"), Act::Comp(Cosa::Chiedi(domanda.into()))), ..carta(due("Non c'è testo copiato", "No text was copied").into(), due("Copia qualcosa con Ctrl + C, poi riprova", "Copy something with Ctrl + C, then try again").into(), vec![]) }
+    Idea { yes: (due("Riprova", "Try again"), Act::Comp(Cosa::Chiedi(domanda.into()))), ..carta(due("Non c'è testo copiato", "No text was copied").into(), due("Copia qualcosa con Ctrl + C, poi riprova", "Copy something with Ctrl + C, then try again").into(), vec![]) }
+}
+/// It was asked elsewhere, in the browser.
+pub fn altrove(chi: Chi, incolla: bool) -> Idea {
+    carta(due("L'ho chiesto a {}", "{} has it").replace("{}", chi.nome()), if incolla { due("Incolla la domanda nella pagina con Ctrl + V", "Paste the question in the page with Ctrl + V") } else { due("La risposta è nel browser", "The answer is in the browser") }.into(), vec![])
 }
 /// The longest title: two lines and a bit.
 const TITOLO: usize = 90;
@@ -570,91 +540,217 @@ pub fn di_claude(r: &str) -> Idea {
         yes: copia.clone().map_or(("", Act::None), |f| (due("Copia testo", "Copy the text"), Act::Copy(f))),
         no: Some(niente()),
         mezzo: Mezzo::Figure(figure),
-        piede: Piede::Claude(copia.is_none().then(|| r.trim().to_string())),
+        piede: Piede::Claude(r.replace("<foglio>", "").replace("</foglio>", "").trim().to_string()),
         ..Default::default()
     }
 }
 
-// How it is laid out.
+// How a conversation is laid out.
 
-/// So far the sea goes up while there is an answer.
-pub const SU: f32 = 30.0;
-/// Where the words begin.
-const DA: f32 = super::assist::SEA_H - SU;
-const DOMANDA: f32 = 22.0;
+/// The colours of what is written on the sea.
+pub fn mare(c: Palette) -> Palette {
+    Palette { text: Color::WHITE, dim: CHIARO, faint: CHIARO, track: Color::WHITE.alpha(0.16), well: Color::WHITE.alpha(0.12), line: Color::WHITE.alpha(0.2), accent: Color::WHITE, good: Color::WHITE, warn: ALBICOCCA, ..c }
+}
+const SU: f32 = 14.0;
+const TRA: f32 = 8.0;
 const ARIA: f32 = 16.0;
 const PIEDE: f32 = 24.0;
 const WI: f32 = W - 2.0 * PAD;
+/// Beside the title stands its sun.
+const DOPO_IL_SOLE: f32 = 32.0;
+/// A bubble is so much larger than its words, and they are no wider than this.
+const BORDO: (f32, f32) = (26.0, 14.0);
+const PAROLA: f32 = 210.0;
+/// shortcut: so many earlier questions are shown above or below the open one; more need a list that scrolls.
+const PRIMA_DI: usize = 3;
+/// How high the pages are on which nothing is read yet.
+const SCRIVI: f32 = 250.0;
+const CHIEDE: f32 = 262.0;
 
-/// The question above the answer. When Claude is asked for something it stands among what leaves the computer.
-fn domanda(st: &State, i: &Idea) -> Option<String> {
-    st.comp.domanda.as_ref().filter(|_| i.id != "claude?").map(|d| capital(d))
-}
-fn titolo_alto(sh: &Shared, i: &Idea) -> f32 {
-    if i.number { 47.0 } else { sh.measure(&i.title, 20.0, 400, Some(WI)).1.ceil().max(26.0) }
-}
-fn sub_alto(sh: &Shared, i: &Idea) -> f32 {
-    if i.sub.is_empty() { 0.0 } else { sh.measure(&i.sub, 12.5, 400, Some(WI)).1.ceil() + 2.0 }
-}
-fn bottoni(i: &Idea) -> bool {
-    !i.yes.0.is_empty() || i.no.as_ref().is_some_and(|n| !n.0.is_empty())
-}
-fn scrive(st: &State) -> bool {
+/// Something is being written.
+pub fn scrive(st: &State) -> bool {
     st.field == Some(Field::Chiedi) || !st.draft(Field::Chiedi).trim().is_empty()
 }
-/// The whole page without its margins.
-pub fn alta(st: &State, sh: &Shared, i: &Idea) -> f32 {
+fn bolla(sh: &Shared, t: &str) -> (String, f32, f32) {
+    let t = capital(t.trim());
+    // Enough to know it again.
+    let t = if t.chars().count() > 160 { t.chars().take(150).collect::<String>().trim_end().to_string() + "\u{2026}" } else { t };
+    let (w, h) = sh.measure(&t, 14.0, 400, Some(PAROLA));
+    (t, w.ceil() + BORDO.0, (h.ceil() + BORDO.1).max(34.0))
+}
+fn disegna_bolla(ui: &mut Ui, y: f32, (t, w, h): &(String, f32, f32), ora: bool) -> Rect {
+    let r = rect(W - PAD - w, y, *w, *h);
+    super::carta::bolla(ui, r, if ora { Color::WHITE } else { PRIMA }, true);
+    ui.para(t, rect(r.x + BORDO.0 / 2.0, r.y + BORDO.1 / 2.0, w - BORDO.0 + 2.0, *h), 14.0, if ora { PAROLE } else { Color::WHITE });
+    r
+}
+/// The questions so far: which it is, its words, and whether its answer is open.
+fn domande(st: &State) -> Vec<(usize, String, bool)> {
+    let c = &st.comp;
+    let mut v: Vec<_> = c.filo.iter().enumerate().map(|(i, f)| (i, f.0.clone(), c.voce.is_none() && c.aperta == Some(i))).collect();
+    // One whose answer is not kept, or that was broken off.
+    let ora = match &c.voce {
+        Some(v) => Some(v.testo()).filter(|t| !t.is_empty()),
+        None => c.domanda.clone().filter(|_| c.aperta.is_none()),
+    };
+    v.extend(ora.map(|t| (usize::MAX, t, true)));
+    while v.len() > PRIMA_DI + 1 {
+        let Some(i) = v.iter().position(|x| !x.2) else { break };
+        v.remove(i);
+    }
+    v
+}
+/// The answer there is: also that something went wrong while it listened.
+fn foglio(st: &State) -> Option<Idea> {
+    match &st.comp.voce {
+        Some(v) => super::voce::guasto(v),
+        None => st.comp.carta.clone(),
+    }
+}
+fn titolo_alto(sh: &Shared, i: &Idea) -> f32 {
+    if i.number { 42.0 } else { sh.measure(&i.title, 20.0, 400, Some(WI - DOPO_IL_SOLE)).1.ceil().max(26.0) }
+}
+fn sub_alto(sh: &Shared, i: &Idea) -> f32 {
+    if i.sub.is_empty() { 0.0 } else { sh.measure(&i.sub, 13.0, 400, Some(WI)).1.ceil() + 6.0 }
+}
+/// What helps with the answer itself; on the other pages it takes the place of «Speak».
+fn sotto(i: &Idea) -> bool {
+    !i.yes.0.is_empty() && !voce(i)
+}
+fn voce(i: &Idea) -> bool {
+    i.id.starts_with("voce") || i.id == LAVORO
+}
+/// Something is being fetched.
+pub const LAVORO: &str = "lavoro";
+/// From its title to its end.
+fn risposta_alta(st: &State, sh: &Shared, i: &Idea) -> f32 {
     let mezzo = match &i.mezzo {
-        Mezzo::Niente => 0.0,
         Mezzo::Figure(v) => v.iter().map(|f| ARIA + altezza(sh, f)).sum(),
-        _ => ARIA + super::carta::mezzo_alto(st, sh, i) - 8.0,
+        _ => super::carta::mezzo_alto(st, sh, i),
     };
     let piede = if matches!(i.piede, Piede::Niente) { 0.0 } else { 10.0 + PIEDE };
-    DA - PAD + if domanda(st, i).is_some() { DOMANDA } else { 0.0 } + titolo_alto(sh, i) + sub_alto(sh, i) + mezzo + if bottoni(i) { ARIA + BUTTON } else { 0.0 } + piede + if scrive(st) { super::carta::CAMPO + 4.0 } else { 0.0 } + 4.0
+    titolo_alto(sh, i) + sub_alto(sh, i) + mezzo + if sotto(i) { ARIA + BUTTON } else { 0.0 } + piede
 }
-/// A sign in the sky, only while somebody is near.
-fn segno(ui: &mut Ui, x: f32, nome: &str, glyph: char, act: Act) {
-    // Above the wave, which is high on the left.
-    let r = rect(x, 1.0, 32.0, 32.0);
-    if ui.st.comp.vicino {
-        ui.out.sprites.push(Sprite { key: format!("{}{nome}", Sprite::IN_THE_SKY), r: r.center(16.0, 16.0), draw: Drawn::Sign(glyph, Color::WHITE.alpha(0.85)), magnify: false, tilt: 0.0 });
+fn chiede(st: &State) -> Option<&Idea> {
+    st.comp.carta.as_ref().filter(|c| st.comp.voce.is_none() && c.id == PENSA)
+}
+/// The whole page.
+pub fn alta(st: &State, sh: &Shared) -> f32 {
+    if st.comp.voce.as_ref().is_some_and(|v| super::voce::guasto(v).is_none()) {
+        return super::voce::ALTA;
     }
-    ui.spot(r, nome, 16.0, act);
+    if chiede(st).is_some() {
+        return CHIEDE + st.comp.domanda.as_ref().map_or(0.0, |d| bolla(sh, d).2 - 34.0);
+    }
+    if st.comp.voce.is_none() && scrive(st) {
+        return SCRIVI;
+    }
+    let bolle: f32 = domande(st).iter().map(|d| bolla(sh, &d.1).2 + if d.2 { 12.0 } else { TRA }).sum();
+    SU + bolle + foglio(st).map_or(0.0, |i| risposta_alta(st, sh, &i)) + ARIA + BUTTON + ARIA
 }
-pub fn draw(ui: &mut Ui, i: &Idea) {
+/// The sea over all of the page, with the sun at that height.
+pub fn sole(ui: &mut Ui, v: Voce, y: f32) {
+    let r = ui.p.area();
+    mark(ui, rect(0.0, 0.0, r.w, r.h), Mood::Voce(v, y.round() as i16));
+}
+/// What it is doing, in the middle.
+pub fn detto(ui: &Ui, y: f32, t: &str) {
+    ui.center(t, rect(PAD, y - 14.0, WI, 28.0), 20.0, 400, Color::WHITE);
+}
+/// The one button at the end.
+pub fn in_fondo(ui: &mut Ui, label: &str, act: Act) {
+    let h = ui.p.area().h;
+    tasto(ui, rect(PAD, h - PAD - BUTTON, WI, BUTTON), None, label, Kind::Mare, act);
+}
+
+pub fn draw(ui: &mut Ui) {
+    let st = ui.st;
+    ui.c = mare(ui.c);
+    if let Some(v) = st.comp.voce.as_ref().filter(|v| super::voce::guasto(v).is_none()) {
+        return super::voce::draw(ui, v);
+    }
+    if let Some(i) = chiede(st) {
+        let b = st.comp.domanda.as_ref().map(|d| bolla(ui.p.shared(), d));
+        let giu = b.as_ref().map_or(0.0, |b| b.2 - 34.0);
+        sole(ui, Voce::Chiede, 104.0 + giu);
+        if let Some(b) = &b {
+            disegna_bolla(ui, SU, b, true);
+        }
+        detto(ui, 162.0 + giu, &i.title);
+        return in_fondo(ui, due("Ferma", "Stop"), Act::Comp(Cosa::Lascia));
+    }
+    if st.comp.voce.is_none() && scrive(st) {
+        sole(ui, Voce::Scrive, 66.0);
+        detto(ui, 114.0, due("Scrivi pure", "Go ahead and write"));
+        let r = rect(PAD, SCRIVI - PAD - BUTTON - 12.0 - 42.0, WI, 42.0);
+        super::carta::bolla(ui, r, Color::WHITE, true);
+        let c = ui.c;
+        (ui.c.text, ui.c.faint, ui.c.accent) = (PAROLE, PAROLE.alpha(0.6), BLU);
+        let nome = due("Cosa vuoi sapere?", "What would you like to know?");
+        let s = ui.spot(r, nome, 17.0, Act::Field(Field::Chiedi));
+        (s.role, s.glow) = (Role::Field, None);
+        ui.edit(r.inset(13.0, 0.0), Field::Chiedi, nome, 14.0);
+        ui.c = c;
+        return in_fondo(ui, due("Invia", "Send"), Act::Submit(Field::Chiedi));
+    }
+    let Some(i) = foglio(st) else { return };
+    let v = domande(st);
+    let sh = ui.p.shared();
+    let bolle: Vec<_> = v.iter().map(|d| bolla(sh, &d.1)).collect();
+    // Its sun stands in line with the first line of the title.
+    let fino = v.iter().position(|d| d.2).map_or(0, |n| n + 1);
+    let titolo = SU + bolle[..fino].iter().zip(&v).map(|(b, d)| b.2 + if d.2 { 12.0 } else { TRA }).sum::<f32>();
+    sole(ui, Voce::Fatto, titolo + if i.number { 21.0 } else { 13.0 });
+    let mut y = SU;
+    for (d, b) in v.iter().zip(&bolle) {
+        let r = disegna_bolla(ui, y, b, d.2);
+        y += b.2 + if d.2 { 12.0 } else { TRA };
+        if d.2 {
+            let h = risposta_alta(st, sh, &i);
+            risposta_qui(ui, rect(PAD, y, WI, h), &i);
+            y += h + TRA;
+        } else {
+            ui.spot(r, &format!("{}: {}", due("Hai chiesto", "You asked"), b.0), 17.0, Act::Comp(Cosa::Riapri(d.0)));
+        }
+    }
+    if fino == 0 {
+        let h = risposta_alta(st, sh, &i);
+        risposta_qui(ui, rect(PAD, titolo, WI, h), &i);
+    }
+    let r = rect(PAD, ui.p.area().h - PAD - BUTTON, WI, BUTTON);
+    match i.yes.0 {
+        _ if i.id == LAVORO => tasto(ui, r, None, due("Ferma", "Stop"), Kind::Mare, Act::Comp(Cosa::Lascia)),
+        // Whoever cannot be heard can always write.
+        si if voce(&i) && !si.is_empty() => {
+            let q = r.columns(2, 8.0);
+            tasto(ui, q[0], None, si, Kind::Mare, i.yes.1.clone());
+            tasto(ui, q[1], Some(g::KEYBOARD), due("Scrivi", "Write"), Kind::Mare, Act::Comp(Cosa::Scrivi));
+        }
+        _ => parla_scrivi(ui, r, true),
+    }
+}
+fn risposta_qui(ui: &mut Ui, mut a: Rect, i: &Idea) {
     let (st, c) = (ui.st, ui.c);
-    if i.id != "lavoro" {
-        segno(ui, 7.0, due("Indietro", "Back"), g::BACK, Act::Comp(Cosa::Lascia));
-        segno(ui, W - 39.0, due("Parla", "Speak"), g::MIC, Act::Comp(Cosa::Parla));
-    }
-    let mut a = ui.p.area().inset(PAD, PAD);
-    a.cut_top(DA - PAD);
-    if let Some(d) = domanda(st, i) {
-        let r = a.cut_top(DOMANDA);
-        let r = rect(r.x, r.y - 2.0, r.w, 20.0);
-        ui.text(&d, r, 12.5, 400, c.dim);
-        ui.spot(r.inset(-6.0, 0.0), due("Correggi la domanda", "Correct the question"), 6.0, Act::Comp(Cosa::Ridomanda)).detail = d.clone();
-    }
     let mut r = a.cut_top(titolo_alto(ui.p.shared(), i));
+    r.cut_left(DOPO_IL_SOLE);
     if i.number {
         if let Mezzo::Figure(v) = &i.mezzo {
             if let Some(Figura::Gradi(_, sky)) = v.first() {
                 let q = r.cut_right(48.0);
-                ui.center(super::bar::sky_glyph(*sky, st.weather.as_ref().is_none_or(|w| w.day)), q, 34.0, 400, c.text);
+                ui.center(super::bar::sky_glyph(*sky, st.weather.as_ref().is_none_or(|w| w.day)), q, 32.0, 400, c.text);
             }
         }
-        let size = (40.0 * r.w / (ui.p.measure(&i.title, 40.0, 400) + 2.0)).clamp(20.0, 40.0);
-        ui.text(&i.title, rect(r.x, r.y - 2.0, r.w, 52.0), size, 400, c.text);
+        let size = (36.0 * r.w / (ui.p.measure(&i.title, 36.0, 400) + 2.0)).clamp(20.0, 36.0);
+        ui.text(&i.title, r, size, 400, c.text);
     } else {
         ui.para(&i.title, rect(r.x, r.y, r.w, r.h + 4.0), 20.0, c.text);
     }
     let h = sub_alto(ui.p.shared(), i);
     if h > 0.0 {
         let r = a.cut_top(h);
-        ui.para(&i.sub, rect(r.x, r.y + 2.0, r.w, r.h + 2.0), 12.5, c.dim);
+        ui.para(&i.sub, rect(r.x, r.y + 6.0, r.w, r.h), 13.0, c.dim);
     }
     match &i.mezzo {
-        Mezzo::Niente => {}
         Mezzo::Figure(v) => {
             for f in v {
                 a.cut_top(ARIA);
@@ -663,55 +759,31 @@ pub fn draw(ui: &mut Ui, i: &Idea) {
             }
         }
         _ => {
-            a.cut_top(ARIA);
             let h = super::carta::mezzo_alto(st, ui.p.shared(), i);
-            super::carta::mezzo(ui, a.cut_top(h - 8.0), i);
+            super::carta::mezzo(ui, a.cut_top(h), i);
         }
     }
-    if bottoni(i) {
+    if sotto(i) {
         a.cut_top(ARIA);
-        let mut r = a.cut_top(BUTTON);
-        let (no, less) = i.no.clone().unwrap_or(niente());
-        if i.yes.0.is_empty() {
-            ui.slim(r, None, no, Kind::Normal, less);
-        } else {
-            if !no.is_empty() {
-                let q = r.cut_right(ui.p.measure(no, 13.0, 400).ceil() + 30.0);
-                r.cut_right(8.0);
-                ui.slim(q, None, no, Kind::Quiet, less);
-            }
-            ui.slim(r, None, i.yes.0, Kind::Primary, i.yes.1.clone());
-        }
+        let r = a.cut_top(BUTTON);
+        tasto(ui, r, None, i.yes.0, Kind::Normal, i.yes.1.clone());
     }
-    if let Piede::Claude(testo) = &i.piede {
-        a.cut_top(10.0);
-        let mut r = a.cut_top(PIEDE);
-        if let Some(t) = testo {
-            let copia = due("Copia", "Copy");
-            let q = r.cut_right(ui.p.measure(copia, 12.5, 400).ceil() + 2.0);
-            ui.text(copia, q, 12.5, 400, c.accent);
-            ui.spot(q.inset(-10.0, -1.0), copia, 8.0, Act::Copy(t.clone()));
-        }
-        ui.text(due("Claude, può sbagliare", "Claude, it can be wrong"), r, 11.5, 400, c.dim);
-    } else if !matches!(i.piede, Piede::Niente) {
-        a.cut_top(10.0);
-        super::carta::piede(ui, a.cut_top(PIEDE), i);
+    if matches!(i.piede, Piede::Niente) {
+        return;
     }
-    if scrive(st) {
-        a.cut_top(4.0);
-        super::carta::campo(ui, a.cut_top(super::carta::CAMPO));
+    a.cut_top(10.0);
+    let mut r = a.cut_top(PIEDE);
+    if let Piede::Claude(t) = &i.piede {
+        let copia = due("Copia", "Copy");
+        let q = r.cut_right(ui.p.measure(copia, 12.5, 400).ceil() + 2.0);
+        ui.text(copia, q, 12.5, 400, c.text);
+        ui.spot(q.inset(-10.0, -1.0), copia, 8.0, Act::Copy(t.clone()));
     }
-}
-/// How many notifications came while nobody was to be disturbed, and from whom.
-pub fn arrivate(v: &[String]) -> String {
-    let mut chi: Vec<&str> = vec![];
-    v.iter().for_each(|n| if !chi.contains(&n.as_str()) { chi.push(n) });
-    match v.len() {
-        0 => due("Nessuna notifica nel frattempo", "No notifications meanwhile").into(),
-        1 => format!("{} {}", due("È arrivata una notifica:", "One notification came:"), chi[0]),
-        n if smooth_core::i18n::language_code() == "it" => format!("Sono arrivate {n} notifiche: {}", chi.join(", ")),
-        n => format!("{}: {}", plural(n as u64, "notification", "notifications"), chi.join(", ")),
-    }
+    let chi = match &i.piede {
+        Piede::Fonte(t) => t.as_str(),
+        _ => due("Claude, può sbagliare", "Claude, it can be wrong"),
+    };
+    ui.text(chi, r, 12.5, 400, c.dim);
 }
 
 #[cfg(test)]
@@ -791,15 +863,9 @@ mod tests {
             let i = di_claude(&r);
             let Some(Figura::Prosa(t, false)) = fig(&i).into_iter().next() else { panic!("{r}") };
             assert_eq!(t.matches("parola").count(), 60);
-            assert!(matches!(&i.piede, Piede::Claude(Some(c)) if c == r.trim()));
+            assert!(matches!(&i.piede, Piede::Claude(c) if c == r.trim()));
         }
         assert_eq!(di_claude("Quarantadue").title, "Quarantadue");
         assert!(fig(&di_claude("Quarantadue")).is_empty());
-    }
-    #[test]
-    fn dice_chi_ha_scritto() {
-        assert_eq!(arrivate(&[]), "No notifications meanwhile");
-        assert_eq!(arrivate(&["Olek".into()]), "One notification came: Olek");
-        assert!(arrivate(&["Olek".into(), "Olek".into(), "Mail".into()]).ends_with(": Olek, Mail"));
     }
 }

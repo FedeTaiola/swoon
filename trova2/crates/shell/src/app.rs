@@ -9,9 +9,9 @@ use crate::update::Answer;
 use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
-use smooth_core::agents::{Agent, Phase};
+use smooth_core::agents::Agent;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme, Voice};
+use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme, Updates, Voice};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -38,6 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub enum Tick {
     Minute,
     Second,
+    Recolour,
     Stats,
     /// Something the pill shows has run out.
     Pill,
@@ -111,7 +112,9 @@ const GIVE_BACK: u32 = 3;
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
-const LOOK: u64 = 6 * 60 * 60_000;
+const LOOK: u64 = 24 * 60 * 60_000;
+/// Whoever has not touched the computer for so many seconds does not mind the bar going for a moment.
+const AWAY: u32 = 600;
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -230,6 +233,8 @@ pub struct App {
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
+    /// What is known of the programs behind the tray icons, by process.
+    who: HashMap<u32, Option<os::behind::Behind>>,
     /// The cards of the left panel while their sizes change.
     pub deck: Option<crate::input::Deck>,
     pub speed: Option<crate::speed::Run>,
@@ -360,6 +365,7 @@ impl App {
             said: (String::new(), Instant::now()),
             failed: 0,
             tray_click: None,
+            who: HashMap::new(),
             deck: None,
             speed: None,
             glide: None,
@@ -495,11 +501,6 @@ impl App {
     fn refresh(&mut self, dirty: u32) {
         self.comp_guarda();
         self.tide();
-        if let Some(t) = crate::views::assist::told(&self.st).filter(|t| self.st.told.iter().all(|o| o.id != t.id)) {
-            self.st.told.insert(0, t);
-            self.st.told.truncate(3);
-            self.st.why = None;
-        }
         let mut failed = false;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
@@ -575,7 +576,7 @@ impl App {
         // Banners of Windows only where the pill cannot speak, or the Snipping Tool is telling about what is in it already.
         let speaks = self.st.cfg.alerts.in_pill && self.to.notes.is_some() && !self.st.notes_denied && self.visible && self.covered.is_empty();
         let shot = self.st.cfg.alerts.shots && self.shots.recent(Instant::now());
-        wins::BANNERS.store((speaks || shot || self.st.comp.ciak.is_some()) && !self.game && !self.run.trial, Relaxed);
+        wins::BANNERS.store((speaks || shot) && !self.game && !self.run.trial, Relaxed);
         // The second hand: a running timer, or a song that is being looked at.
         let home = quick || self.panel() == Some(&What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -590,7 +591,10 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.toast.as_ref().and_then(|t| t.hello), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until), self.st.comp.fino];
+        if self.st.comp.fino.is_some_and(|t| t <= now) {
+            self.comp_detto();
+        }
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -629,7 +633,7 @@ impl App {
                     self.timer_done();
                 }
                 self.st.now = util::local_now();
-                self.dirty |= topic::SECOND | if self.st.timer.is_some() || self.st.comp.ciak.is_some() { topic::TIMER } else { 0 } | if matches!(self.panel(), Some(What::Home | What::Quick(_))) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::SECOND | if self.st.timer.is_some() { topic::TIMER } else { 0 } | if matches!(self.panel(), Some(What::Home | What::Quick(_))) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -670,7 +674,7 @@ impl App {
             Tick::Az => self.az_done(),
             Tick::Frame => {
                 let now = Instant::now();
-                if self.st.unfold.moving(now) {
+                if self.st.unfold.moving(now) || self.st.photo_moves.moving(now) {
                     self.after(Tick::Frame, 12);
                 } else {
                     self.st.unfold.tidy(now);
@@ -755,6 +759,8 @@ impl App {
                 jobs::weather(&self.link, self.st.cfg.weather.town.clone());
                 self.after(Tick::Weather, 30 * 60_000);
             }
+            // Only the colours and the order: what the calendars say is here already.
+            Tick::Recolour => jobs::calendars(&self.link, self.st.cfg.feeds.calendars.clone(), self.st.who.clone(), self.st.cfg.feeds.looks.clone(), false),
             Tick::Calendars => {
                 self.asked.1 = Some(Instant::now());
                 self.st.who = crate::personal::load();
@@ -762,7 +768,7 @@ impl App {
                 self.st.linked = !urls.is_empty() || !crate::personal::links().is_empty();
                 self.dirty |= topic::AGENDA;
                 if self.st.linked {
-                    jobs::calendars(&self.link, urls, self.st.who.clone());
+                    jobs::calendars(&self.link, urls, self.st.who.clone(), self.st.cfg.feeds.looks.clone(), true);
                     self.after(Tick::Calendars, 30 * 60_000);
                 }
             }
@@ -1126,7 +1132,6 @@ impl App {
                     }
                     st.net = n;
                     self.dirty |= topic::NET;
-                    self.comp_rete();
                 }
             }
             Msg::Reach(r) => {
@@ -1146,21 +1151,20 @@ impl App {
                 }
             }
             Msg::Comp(n) => self.comp_msg(n),
+            Msg::Copiata(ok) => self.copiata(ok),
+            Msg::Ripresa(c) => self.ripresa(c),
+            Msg::Aggiunta(x, a) => self.aggiunta(x, a),
             Msg::InUse(v) => {
-                // Somebody who is in a call does not record.
-                let films = |v: &[String]| v.iter().any(|p| !crate::compagno::chiama(p));
-                let camera = (films(&v.camera), films(&st.in_use.camera));
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;
-                if camera.0 != camera.1 {
-                    self.comp_camera(camera.0);
-                }
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Behind(pids, v) => {
-                if pids == st.tray.iter().map(tray::owner_pid).collect::<Vec<_>>() {
-                    st.behind = v;
+                let now: Vec<u32> = st.tray.iter().map(tray::owner_pid).collect();
+                if pids == now {
+                    self.who = pids.into_iter().zip(v).collect();
+                    st.behind = known(&self.who, &now).0;
                     self.dirty |= topic::TRAY;
                 }
             }
@@ -1329,10 +1333,8 @@ impl App {
                 (st.habits, st.clicks) = (used, clicked);
                 self.dirty |= topic::APPS;
             }
-            Msg::Photo(p) => {
-                st.photo = Some(Bitmap::new(p.w, p.h, p.bgra));
-                self.dirty |= topic::VIEW;
-            }
+            Msg::Photo(p, what) => self.photo_here(p, what),
+            Msg::PhotoFailed => self.fail(crate::views::trova::due("La foto non è cambiata", "The photo has not changed"), crate::views::trova::due("Windows non riesce a leggere questo file, o a salvarlo. Prova con un JPG o un PNG.", "Windows cannot read this file, or keep it. Try a JPG or a PNG.")),
             Msg::Claude(u) => {
                 st.asking_claude = false;
                 st.claude = u.or(st.claude.take());
@@ -1355,8 +1357,12 @@ impl App {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
             }
-            Msg::Events(v) => {
+            Msg::Events(v, who) => {
                 st.events = v;
+                if st.preso.is_none() {
+                    st.calendars = who;
+                }
+                self.dirty |= topic::VIEW;
                 st.events_read = true;
                 self.dirty |= topic::AGENDA;
             }
@@ -1938,6 +1944,7 @@ impl App {
                 let on = monitor.unwrap_or_else(|| self.here());
                 let Some(o) = self.screen(on).and_then(|s| Overlay::window(&self.gfx, &self.st, &s.m, middle).ok()) else { return };
                 let h = o.input;
+                crate::drop::accept(h);
                 self.screens.push(o);
                 self.restyle();
                 h
@@ -2021,13 +2028,13 @@ impl App {
         if matches!(what, What::Start | What::Assist(Assist::Rest)) && !matches!(self.panel(), Some(What::Start | What::Assist(_))) {
             // Another greeting every time, but not on the way back from a page.
             self.st.hello += 1;
-            self.st.why = None;
         }
         if matches!(what, What::Quick(_)) && !matches!(self.panel(), Some(What::Quick(_))) {
             self.st.fill = crate::views::quick::fill(&self.st);
         }
-        if fresh && self.panel() == Some(&What::Assist(Assist::Rest)) {
-            self.comp_chiude();
+        if let (true, Some(What::Assist(a))) = (fresh, self.panel()) {
+            let suo = *a == Assist::Rest;
+            self.comp_chiude(suo);
         }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
@@ -2080,16 +2087,18 @@ impl App {
         match w {
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
-                self.st.drafts.insert(Field::Tube, TextBox::default());
+                for f in [Field::Carta(0), Field::Carta(1), Field::Sito] {
+                    self.st.drafts.insert(f, TextBox::default());
+                }
+                (self.st.vetrina, self.st.spiega) = (None, false);
+                crate::aggiunte::guarda(&mut self.st);
                 (self.st.results, self.st.selected) = (vec![], 0);
                 (self.st.finder, self.st.all_apps, self.st.now) = (Default::default(), false, util::local_now());
                 (self.st.az, self.st.unfold) = Default::default();
                 let front = wins::foreground();
                 self.st.dialog = if os::dialog::is(front) { front } else { 0 };
                 jobs::start_page(&self.link);
-                if self.st.photo.is_none() {
-                    jobs::photo(&self.link);
-                }
+                self.photo_wanted();
                 self.st.claude_there = crate::claude::there();
                 self.st.claude = self.st.claude.take().or_else(crate::claude::last);
                 let old = self.st.claude.as_ref().is_none_or(|u| util::now() - u.read > 120);
@@ -2115,10 +2124,8 @@ impl App {
                         jobs::recent(&self.link);
                     }
                     Assist::Note => self.st.reading = self.st.toast.as_ref().map(|t| t.note.clone()),
-                    Assist::Disk if self.st.disk_full() => {
-                        let day = self.st.today();
-                        self.set(|c| c.alerts.disk_seen = Some(day));
-                    }
+                    // Whoever has opened it knows.
+                    Assist::Punto => self.comp_detto(),
                     Assist::Screen => {
                         (self.st.screen_day, self.st.hour, self.st.week_view, self.st.saved) = (0, None, false, None);
                         self.screen_time();
@@ -2175,11 +2182,29 @@ impl App {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
+            What::Welcome(n) => {
+                self.st.claude_there = crate::claude::there();
+                crate::aggiunte::guarda(&mut self.st);
+                self.photo_wanted();
+                self.st.autostart = crate::install::autostart();
+                if *n == 0 {
+                    let name = self.st.name().to_string();
+                    self.st.drafts.insert(Field::Name, TextBox::new(&name));
+                }
+            }
             What::Settings(_) => {
+                crate::aggiunte::guarda(&mut self.st);
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
+                let day = self.st.renewal().map_or(String::new(), |d| d.d.to_string());
+                self.st.drafts.insert(Field::Rinnovo, TextBox::new(&day));
+                self.st.preso = None;
+                self.st.drafts.insert(Field::Aiuto, TextBox::default());
+                self.st.claude_there = crate::claude::there();
+                (self.st.negati, self.st.macchina) = (crate::views::aiuto::negati(), crate::views::aiuto::macchina());
+                self.photo_wanted();
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
             }
@@ -2195,8 +2220,8 @@ impl App {
         if p.what == What::Switcher {
             self.clear_switch();
         }
-        if p.what == What::Assist(Assist::Rest) {
-            self.comp_chiude();
+        if let What::Assist(a) = p.what {
+            self.comp_chiude(a == Assist::Rest);
         }
         self.commit_field();
         self.set_field(None);
@@ -2298,7 +2323,7 @@ impl App {
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
         // A call has buttons that only Windows can offer, so its banner comes back.
-        if n.insists && self.st.comp.ciak.is_none() {
+        if n.insists {
             return wins::return_banner();
         }
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
@@ -2309,10 +2334,7 @@ impl App {
         if again || self.told_by_shot(&n.aumid) {
             return;
         }
-        if let Some(k) = &mut self.st.comp.ciak {
-            return k.arrivate.push(if n.title.is_empty() { n.app } else { n.title });
-        }
-        // The agents of T3 Code are told about by `agents`, which knows the thread.
+        // The agents of T3 Code are told by its icon on the bar.
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
         }
@@ -2328,7 +2350,7 @@ impl App {
         }
         // Even a program that may not speak may bring a code.
         if self.st.cfg.alerts.in_pill && !self.quiet() && self.st.cfg.alerts.voice(&n.aumid) == Voice::Speak {
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender, failed: false, hello: (!self.motion.reduced).then(|| Instant::now() + Duration::from_millis(1500)) });
+            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender, failed: false });
             self.dirty |= topic::NOTES;
         }
     }
@@ -2356,7 +2378,7 @@ impl App {
     }
     pub fn say(&mut self, title: &str, body: &str) {
         let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None, insists: false };
-        self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender, failed: false, hello: None });
+        self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender, failed: false });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
     }
@@ -2438,8 +2460,12 @@ impl App {
                 }
                 drop(icons);
                 self.st.tray = v;
-                self.st.behind.clear();
-                if matches!(self.panel(), Some(What::Quick(_))) {
+                // Programs touch their icons all the time, some many times a second: what is known of them stays, or the
+                // list would change and change back each time.
+                let pids: Vec<u32> = self.st.tray.iter().map(tray::owner_pid).collect();
+                let (behind, all) = known(&self.who, &pids);
+                self.st.behind = behind;
+                if !all && matches!(self.panel(), Some(What::Quick(_))) {
                     self.look_behind();
                 }
                 self.dirty |= topic::TRAY;
@@ -2503,24 +2529,10 @@ impl App {
             }
         }
     }
-    /// Agents have moved on. What matters most is told, unless the user is looking at T3 Code anyway.
+    /// Agents have moved on: the icon of T3 Code tells when one of them waits, see `State::alert`.
     fn agents(&mut self, now: Option<Vec<Agent>>) {
-        let was = std::mem::replace(&mut self.st.agents, now);
-        self.dirty |= topic::APPS | topic::PILL;
-        let (Some(was), Some(now)) = (was, &self.st.agents) else { return };
-        let mut news = smooth_core::agents::news(&was, now);
-        news.retain(|a| a.phase.wanted(self.st.cfg.alerts.agents));
-        let Some(a) = news.into_iter().max_by_key(|a| (a.phase.waits(), a.phase == Phase::Failed)).cloned() else { return };
-        let app = self.st.t3().map_or(String::new(), |a| a.id.clone());
-        let looking = !app.is_empty() && self.st.owner.get(&self.st.active) == Some(&app);
-        if looking || self.quiet() {
-            return;
-        }
-        let body = [crate::views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
-        self.say(&a.title, &body);
-        if let Some(t) = &mut self.st.toast {
-            (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
-        }
+        self.st.agents = now;
+        self.dirty |= topic::APPS;
     }
     // New versions.
 
@@ -2542,6 +2554,9 @@ impl App {
             crate::install::refresh();
             let _ = store::save(&crate::update::memory_file(), &self.memory);
         }
+        self.st.update.refused = Version::parse(&self.memory.refused);
+        self.st.update.looked = Some(self.memory.looked).filter(|t| *t > 0);
+        self.st.update.before = Some(self.memory.before.clone()).filter(|v| !v.is_empty() && crate::update::can_go_back());
         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
         self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
         // By then the old copy has seen that this one is well.
@@ -2562,7 +2577,38 @@ impl App {
         }
     }
     pub fn look_for_update(&mut self) {
-        // What is published is smooth: it would take the place of Trova.
+        if self.run.hands_off || self.st.cfg.general.updates == Updates::Never {
+            return;
+        }
+        if self.st.update.newer().is_some() && self.update_alone() {
+            return;
+        }
+        // Once a day, however often it is started; a version that is waiting is asked for again.
+        let left = self.memory.looked + LOOK as i64 / 1000 - util::local_now();
+        let waiting = Version::parse(&self.memory.told).is_some_and(|v| v > Version::own());
+        if (1..=LOOK as i64 / 1000).contains(&left) && !(waiting && self.st.update.release.is_none()) {
+            return self.later(Tick::Update, left as u64 * 1000);
+        }
+        crate::update::look(&self.link);
+    }
+    /// To the version before, and this one does not come back by itself.
+    pub fn go_back(&mut self) {
+        let own = Version::own().to_string();
+        self.memory.refused = own.clone();
+        let _ = store::save(&crate::update::memory_file(), &self.memory);
+        crate::update::go_back(&self.link, own, self.run.trial);
+    }
+    /// Put the new version in by itself, if that is wanted, once nobody is there. Says whether it is about that.
+    fn update_alone(&mut self) -> bool {
+        let u = &self.st.update;
+        let Some(r) = u.newer().filter(|r| self.st.cfg.general.updates == Updates::Auto && u.refused != Some(r.version)).cloned() else { return false };
+        if util::idle_seconds() < AWAY || self.game || self.st.timer.is_some() || self.shown.panel.is_some() || self.shown.window.is_some() {
+            self.later(Tick::Update, 5 * 60_000);
+        } else {
+            self.st.update.stage = Stage::Fetching(0.0);
+            crate::update::fetch(&self.link, r, self.run.trial);
+        }
+        true
     }
     fn newest(&mut self, a: Answer) {
         let u = &mut self.st.update;
@@ -2582,6 +2628,14 @@ impl App {
             }
         }
         self.dirty |= topic::UPDATE;
+        if let Some(at) = self.st.update.looked {
+            self.memory.looked = at;
+            let _ = store::save(&crate::update::memory_file(), &self.memory);
+            self.later(Tick::Update, LOOK);
+        }
+        if self.update_alone() {
+            return;
+        }
         // Told once for each version, and not while somebody wants quiet. A later look tells it then.
         let Some(v) = self.st.update.newer().map(|r| r.version) else { return };
         let looking = asked || matches!(self.panel(), Some(What::Update));
@@ -2649,6 +2703,9 @@ impl App {
             self.take_over();
             self.look_around();
         }
+        if was.general.updates != now.general.updates {
+            self.later(Tick::Update, 2000);
+        }
         if was.alerts.downloads != now.alerts.downloads {
             os::downloads::stop();
             if now.alerts.downloads {
@@ -2666,6 +2723,9 @@ impl App {
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();
             self.later(Tick::Calendars, 0);
+        }
+        if was.feeds.looks != now.feeds.looks {
+            self.later(Tick::Recolour, 250);
         }
         if now.reads_notifications() != self.to.notes.is_some() {
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
@@ -2778,9 +2838,23 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
     (listening && playing).then_some(incoming)
 }
 
+/// Those of these processes that are known, in their order, and whether that is all of them.
+fn known(who: &HashMap<u32, Option<os::behind::Behind>>, pids: &[u32]) -> (Vec<Option<os::behind::Behind>>, bool) {
+    (pids.iter().map(|p| who.get(p).cloned().flatten()).collect(), pids.iter().all(|p| who.contains_key(p)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_icon_that_changes_does_not_make_the_others_unknown() {
+        let b = |n: &str| Some(os::behind::Behind { name: n.into(), ..Default::default() });
+        let who = HashMap::from([(1, b("OneDrive")), (2, None), (3, b("Discord"))]);
+        // The same programs again, one of them nobody knows: nothing to ask.
+        assert_eq!(known(&who, &[1, 2, 3]), (vec![b("OneDrive"), None, b("Discord")], true));
+        // One left, one came.
+        assert_eq!(known(&who, &[3, 9]), (vec![b("Discord"), None], false));
+    }
 
     #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {

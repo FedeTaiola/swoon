@@ -146,8 +146,6 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
         h.cut_right(30.0);
     }
     ui.icon_button(h.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Previous day"), Act::ScreenDay(st.screen_day - 1));
-    super::assist::back(ui, rect(h.x - 6.0, h.y, 30.0, h.h));
-    h.cut_left(30.0);
     ui.text(tr("Screen time"), h, 15.0, 400, c.text);
     let mut tabs = a.cut_top(30.0);
     for (name, week) in [(due("Oggi", "Today"), false), (due("La settimana", "The week"), true)] {

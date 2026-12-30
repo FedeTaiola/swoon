@@ -1,63 +1,82 @@
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/testata-ferma.webp">
-    <img src="docs/immagini/testata.webp" width="100%" alt="Swoon. Windows 11, ma vivo. Il mare passa dalla mattina alla sera alla notte, e sulla barra il companion mostra un messaggio, la musica, il volume">
+    <img src="docs/immagini/testata.webp" width="100%" alt="Swoon. Windows 11, ma vivo. Il mare passa dalla mattina alla sera alla notte, e sulla barra il companion mostra un messaggio, un impegno, il volume">
   </picture>
 </p>
 
 <p align="center">
-  Una barra di vetro, uno Start che trova tutto, due pannelli e un piccolo mare che ti avvisa al momento giusto.<br>
+  Una barra di vetro, uno Start che trova tutto, due pannelli e un piccolo mare che ti avvisa al momento giusto e risponde alle tue domande.<br>
   Prende il posto della barra di Windows 11. Se la togli, torna tutto com'era.
 </p>
 
 <p align="center">
   <a href="https://github.com/FedeTaiola/swoon/releases/latest/download/swoon.exe"><img src="docs/immagini/scarica.svg" height="52" alt="Scarica per Windows 11"></a><br>
-  <sub>Un file da 6 MB · gratis · codice aperto · nessun account</sub>
+  <sub>Un file da 7 MB · gratis · codice aperto · nessun account</sub>
 </p>
 
 <p align="center">
-  <a href="#il-companion">Companion</a> · <a href="#il-pc-in-una-colonna">Il PC</a> · <a href="#premi-windows-e-scrivi">Ricerca</a> · <a href="#la-giornata-e-quello-che-hai-copiato">Giornata</a> · <a href="#provarla-non-è-un-rischio">Sicurezza</a> · <a href="#averla">Averla</a> · <a href="#privacy">Privacy</a> · <a href="trova2/GUIDA.md">Tutto quello che sa fare</a>
+  <a href="#il-companion">Companion</a> · <a href="#il-pc-in-una-colonna">Il PC</a> · <a href="#premi-windows-e-scrivi">Ricerca</a> · <a href="#la-giornata-e-quello-che-hai-copiato">Giornata</a> · <a href="#provarla-non-è-un-rischio">Sicurezza</a> · <a href="#averla">Averla</a> · <a href="#privacy">Privacy</a> · <a href="trova2/GUIDA.md">Tutto quello che sa fare</a> · <a href="https://fedetaiola.github.io/swoon/docs/companion.html">Il companion in dettaglio</a>
 </p>
 
 <br>
 
 ## Il companion
 
-Un sole e due onde, accanto al tasto Windows. Quasi sempre sta zitto. Quando parla dice **una cosa sola**, e ti dà il pulsante per farla.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/companion-ferma.webp">
-    <img src="docs/immagini/companion.webp" width="100%" alt="Il companion mostra un messaggio, copia un codice arrivato per notifica e si apre sul prossimo impegno">
-  </picture>
-</p>
+È un cerchio nella barra. Di solito è notte e sta zitto. Quando ha una cosa per te, sorge il sole.
 
 <table align="center">
   <tr>
-    <td align="center" width="16%"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/companion-calmo-ferma.webp"><img src="docs/immagini/companion-calmo.webp" width="96" alt="Il sole sale"></picture></td>
-    <td align="center" width="16%"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/companion-ciao-ferma.webp"><img src="docs/immagini/companion-ciao.webp" width="96" alt="Il sole si affaccia"></picture></td>
-    <td align="center" width="16%"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/companion-fatto-ferma.webp"><img src="docs/immagini/companion-fatto.webp" width="96" alt="Il sole si divide in due occhi che sorridono"></picture></td>
-    <td align="center" width="16%"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/companion-tra-poco-ferma.webp"><img src="docs/immagini/companion-tra-poco.webp" width="96" alt="Il sole mostra il numero 9"></picture></td>
-    <td align="center" width="16%"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/companion-musica-ferma.webp"><img src="docs/immagini/companion-musica.webp" width="96" alt="Le onde ballano"></picture></td>
-    <td align="center" width="16%"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/companion-no-ferma.webp"><img src="docs/immagini/companion-no.webp" width="96" alt="Il sole fa di no"></picture></td>
+    <td align="center" width="33%"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/companion-calmo-ferma.webp"><img src="docs/immagini/companion-calmo.webp" width="120" alt="Il cerchio a riposo: notte, e due onde"></picture></td>
+    <td align="center" width="33%"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/companion-novita-ferma.webp"><img src="docs/immagini/companion-novita.webp" width="120" alt="Nel cerchio sorge il sole"></picture></td>
+    <td align="center" width="33%"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/companion-tra-poco-ferma.webp"><img src="docs/immagini/companion-tra-poco.webp" width="120" alt="Il sole porta scritti i minuti che mancano"></picture></td>
   </tr>
   <tr>
-    <td align="center"><sub>Ti avvicini</sub></td>
-    <td align="center"><sub>Ti scrivono</sub></td>
-    <td align="center"><sub>Codice copiato</sub></td>
-    <td align="center"><sub>Tra 9 minuti si inizia</sub></td>
-    <td align="center"><sub>Suona qualcosa</sub></td>
-    <td align="center"><sub>Non è riuscito</sub></td>
+    <td align="center"><b>A riposo</b><br><sub>Non ha niente da dirti</sub></td>
+    <td align="center"><b>C'è il sole</b><br><sub>Ha una cosa per te, senza fretta</sub></td>
+    <td align="center"><b>Tra poco</b><br><sub>I minuti stanno nel sole</sub></td>
   </tr>
 </table>
 
-- **Prende i codici al volo.** Il codice arriva in una notifica: un clic ed è copiato.
-- **Ti avvisa in tempo.** Un impegno che inizia, la batteria che finisce prima, la pioggia quando esci.
-- **Gli chiedi le cose, a voce o scrivendo.** «Ho palestra domani?», «piove sabato?», «quanto spazio ho?». Ogni risposta ha la sua figura, e la voce resta sul PC.
-- **Ricorda al momento giusto.** «Quando apro Word, salva una copia.»
-- **Sa farsi da parte.** «Non ora» lo mette via fino a domani.
+### Ti avvisa, una cosa alla volta
 
-Si apre con un clic o con <kbd>Win</kbd> + <kbd>C</kbd>. Quello che nota da solo segue regole scritte, non un'intelligenza artificiale, e resta sul tuo PC.
+<p align="center">
+  <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/companion-ferma.webp"><img src="docs/immagini/companion.webp" width="100%" alt="Il cerchio si allarga su un messaggio, poi su un codice che un clic copia, poi su «Porta il caricatore»: si apre una pagina con la batteria più corta della lezione"></picture>
+</p>
+
+Quando serve si allarga, te lo dice e torna piccolo. Gli avvisi sono sette, e basta:
+
+| Avviso | Se lo clicchi |
+|---|---|
+| **Un messaggio** | lo leggi tutto, senza aprire l'app |
+| **Un codice** | lo copia, e lo incolli dove serve |
+| **Un impegno**, 15 minuti prima | vedi quanto manca |
+| **Il caricatore, o l'ombrello** | vedi perché: la batteria finisce prima della lezione, piove quando esci |
+| **Il timer** | lo metti in pausa o lo allunghi |
+| **Il volume** | il mare sale e scende |
+| **Una schermata** | la vedi grande, la trascini o la modifichi |
+
+Il sole invece aspetta te: rimette le finestre di ieri sera, dice se c'è una versione nuova, o ti insegna un trucco che ti serve.
+
+### Gli chiedi le cose
+
+<p align="center">
+  <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/immagini/conversazione-ferma.webp"><img src="docs/immagini/conversazione.webp" width="100%" alt="Si apre «Cosa vuoi sapere?»: a voce si chiede che impegni ci sono domani e risponde il calendario; poi si scrive «Perché il cielo è blu?» e risponde Claude, con la domanda di prima ancora in alto"></picture>
+</p>
+
+Un clic, oppure <kbd>Win</kbd> + <kbd>C</kbd>. Poi **Parla** o **Scrivi**.
+
+- **Quello che il PC sa, lo dice subito:** impegni, meteo, batteria, spazio, conti, quanto hai usato un'app.
+- **Quello che non sa, lo chiede a Claude,** se hai Claude Code. Se serve, Claude cerca sul web.
+- **Si ricorda di cosa parlavate,** finché non chiudi.
+- **La tua voce resta sul PC.** Diventa testo lì, anche senza Internet.
+
+Gli avvisi seguono regole scritte, non un'intelligenza artificiale.
+
+<p align="center">
+  <a href="https://fedetaiola.github.io/swoon/docs/companion.html"><b>Provalo nella pagina che lo spiega tutto</b></a><br>
+  <sub>Ogni avviso da cliccare, chi risponde a cosa, che cosa esce dal PC e che cosa no.</sub>
+</p>
 
 <br>
 
@@ -117,16 +136,16 @@ Musica con le parole a tempo, Wi-Fi con la prova di velocità, Bluetooth con la 
 ## Provarla non è un rischio
 
 - **La barra di Windows torna sempre.** Com'era viene scritto *prima* di nasconderla, e un secondo programma fa la guardia: se Swoon si chiude o cade, la rimette.
-- **Non tocca Windows.** Nessun file di sistema, nessun altro programma modificato, nessuna richiesta da amministratore.
+- **Non tocca Windows.** Nessun file di sistema, nessun altro programma modificato. L'unico permesso da amministratore è quello di Everything, se scegli di installarlo.
 - **Se tutto il resto fallisce:** `swoon --restore`.
 
 | Quanto pesa | |
 |---|---|
-| Memoria, appena accesa | **26 MB** |
-| Processore, da ferma | **0,05 %** |
-| Il programma | **un file da 6 MB**, in Rust |
+| Memoria sua, a riposo | **circa 20 MB** |
+| Processore, a riposo | **meno dello 0,2 %** |
+| Il programma | **un file da 7 MB**, in Rust |
 
-<sub>Misurati con la 1.0.1 su un portatile con Windows 11, poco dopo l'avvio; con l'uso la memoria sale. A disegnare è il compositore di Windows: sotto non c'è un browser nascosto. Se in Windows hai spento le animazioni, sta tutto fermo.</sub>
+<sub>Misurati con la 1.5.0 su un portatile con Windows 11, poco dopo l'avvio; con l'uso la memoria sale, e mentre ti ascolta serve circa 1 GB, che poi libera. A disegnare è il compositore di Windows: sotto non c'è un browser nascosto. Se in Windows hai spento le animazioni, sta tutto fermo.</sub>
 
 ## Averla
 
@@ -154,11 +173,15 @@ Nessuna statistica, nessun account, nessun server nostro. Dal PC esce solo quest
 | Open-Meteo, BigDataCloud | la posizione arrotondata | per il meteo |
 | Pagina di prova di Microsoft, Google di riserva | niente di tuo: serve a sapere se internet funziona | ogni pochi secondi |
 | Google Calendar, Spotify | la richiesta dei tuoi dati | solo se li colleghi |
-| Claude Code | la domanda sui consumi | aprendo Start, se è installato |
-| Claude Code | la tua domanda, il documento o il testo copiato | solo dopo che hai detto sì, ogni volta |
+| Claude Code | la domanda sui consumi | aprendo Start, se è installato e la card c'è |
+| Claude Code | la tua domanda, con quelle di prima e le sue risposte; può cercare sul web | quando chiedi qualcosa che il PC non sa, se Claude Code è installato |
+| Claude Code | il testo che hai copiato | solo se gli chiedi di quello che hai copiato |
 | speed.cloudflare.com | dati di prova, niente di tuo | solo se premi «Prova velocità» |
 | lrclib.net | titolo e artista del brano | solo se accendi le parole della musica |
+| ChatGPT, Gemini, Copilot, Duck.ai o Claude, nel browser | la tua domanda | solo se ne scegli uno e premi per mandarla |
 | GitHub | niente di tuo: scarica il motore della voce, 497 MB | una volta sola, se decidi di parlare al companion. La tua voce resta sul PC |
+| GitHub | niente di tuo: chiede se c'è una versione nuova | una volta al giorno. Si spegne |
+| voidtools.com | niente di tuo: scarica Everything, 2 MB | una volta sola, se lo scegli |
 
 Il link del calendario e il permesso di Spotify sono cifrati per il tuo utente di Windows. Gli appunti restano in una cartella sul PC, si possono spegnere e saltano quello che i gestori di password segnano come privato.
 
@@ -190,7 +213,7 @@ Il link del calendario e il permesso di Spotify sono cifrati per il tuo utente d
 - Con una finestra da amministratore in primo piano il tasto Windows arriva prima a Windows: Swoon se ne accorge e apre il suo Start al suo posto, ma quello di Windows può vedersi per un attimo.
 - Desktop virtuali e <kbd>Win</kbd>+<kbd>Tab</kbd> restano di Windows.
 - Luce calda, rotazione e risparmio energetico usano parti di Windows non documentate: un aggiornamento può romperli.
-- Non si aggiorna da sola.
+- Quando c'è una versione nuova avvisa; per farla aggiornare da sola: Impostazioni, Info.
 
 </details>
 
@@ -199,8 +222,8 @@ Il link del calendario e il permesso di Spotify sono cifrati per il tuo utente d
 <br>
 
 - Impostazioni e appunti stanno in `%LOCALAPPDATA%\Swoon`.
-- Nome, foto e calendari stanno in `%APPDATA%\Trova`, la cartella di quando si chiamava così: `personale.json` ([modello](codice/personale.esempio.json)) e `foto.png`. Google Calendar si collega dal pannello di destra, in sola lettura.
-- Con [Everything](https://www.voidtools.com) acceso la ricerca vede tutti i file; senza, usa l'indice di Windows.
+- Nome, foto e calendari stanno in `%APPDATA%\Trova`, la cartella di quando si chiamava così: `personale.json` ([modello](codice/personale.esempio.json)) e `foto.png`. Nome e foto si cambiano dalle impostazioni. I calendari si collegano da Impostazioni, Meteo e calendari, in sola lettura.
+- Con [Everything](https://www.voidtools.com) acceso la ricerca vede tutti i file; senza, usa l'indice di Windows, e te lo dice. Lo installa Swoon, se vuoi.
 - Chi ha scaricato tutta la cartella può fare doppio clic su `INSTALLA.cmd`, che fa le stesse cose. Per spegnerla subito: `EMERGENZA - torna a Windows normale.cmd`.
 - La versione di prima si chiama Trova, è in C# e ha [la sua guida](codice/README.md).
 
@@ -236,7 +259,7 @@ Per modificarla con un agente AI basta aprire la cartella e chiedere in italiano
 
 Swoon è di **[Federico Taiola](https://github.com/FedeTaiola)**, studente di Ingegneria Informatica: ha deciso cosa fare, l'ha provata e ha bocciato quello che non andava. Il codice nostro l'ha scritto Claude, l'agente AI di Anthropic, dentro Claude Code.
 
-Parte da **[smooth](https://github.com/fursonek/smooth) di fursonek**, versione 0.6.0: il motore, cioè vetro, molle e buona parte del programma, è suo, copiato e modificato dal 28 dicembre 2026. Nostri sono i pannelli, la ricerca, la disposizione, i colori e il nome. La testata in cima segue l'idea della loro. La pillola che avvisa c'era già; il mare, gli umori e quello che il companion nota sono nostri. Pezzo per pezzo: [`trova2/ORIGINE.md`](trova2/ORIGINE.md).
+Parte da **[smooth](https://github.com/fursonek/smooth) di fursonek**, versione 0.6.0: il motore, cioè vetro, molle e buona parte del programma, è suo, copiato e modificato dal 28 dicembre 2026. Nostri sono i pannelli, la ricerca, la disposizione, i colori e il nome. La testata in cima segue l'idea della loro. La pillola che avvisa c'era già; il mare, il sole, le pagine e quello che il companion nota sono nostri. Pezzo per pezzo: [`trova2/ORIGINE.md`](trova2/ORIGINE.md).
 
 *Swoon is a Windows 11 shell: a glass taskbar, a Start menu with its own search, two side panels and a small companion that speaks only when it matters. The program also speaks English.*
 

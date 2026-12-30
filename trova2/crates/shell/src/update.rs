@@ -36,9 +36,38 @@ fn new(exe: &Path) -> PathBuf {
 fn old(exe: &Path) -> PathBuf {
     exe.with_extension("old.exe")
 }
-/// Once nobody needs them any more.
+/// Once nobody needs it any more. The one before stays, to go back to, until the next one comes.
 pub fn clean() {
-    clean_beside(&exe());
+    let _ = std::fs::remove_file(new(&exe()));
+}
+/// The program of the version before is still here.
+pub fn can_go_back() -> bool {
+    old(&exe()).exists()
+}
+/// The one before and this one change places. When that has worked, this program only has to end.
+pub fn go_back(link: &Link, version: String, trial: bool) {
+    let link = link.clone();
+    thread("update", move || link.send(Msg::Updated(change_places(&exe()).and_then(|()| watch(&exe(), &version, trial)))));
+}
+fn change_places(exe: &Path) -> Result<(), String> {
+    let (new, old) = (new(exe), old(exe));
+    let _ = std::fs::remove_file(&new);
+    let r = std::fs::rename(exe, &new).and_then(|_| {
+        // Whatever fails, there is always a program under this name.
+        std::fs::rename(&old, exe).inspect_err(|_| drop(std::fs::rename(&new, exe)))?;
+        std::fs::rename(&new, &old)
+    });
+    r.map_err(|e| format!("{} {e}", tr("Swoon cannot change its own file:")))
+}
+/// The program that is now called old waits for this one to end, and sees the other one start.
+fn watch(exe: &Path, version: &str, trial: bool) -> Result<(), String> {
+    let mut c = Command::new(old(exe));
+    c.args(["--handover", &std::process::id().to_string(), version]).args(trial.then_some("--try"));
+    c.creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop).map_err(|e| {
+        let _ = std::fs::rename(exe, new(exe));
+        let _ = std::fs::rename(old(exe), exe);
+        e.to_string()
+    })
 }
 pub fn clean_beside(exe: &Path) {
     for f in [new(exe), old(exe)] {
@@ -116,13 +145,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     // Windows lets a program that is running be renamed, but not overwritten.
     let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
     swapped.map_err(|e| format!("{} {e}", tr("Swoon cannot change its own file:")))?;
-    let mut c = Command::new(&old);
-    c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]).args(trial.then_some("--try"));
-    c.creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop).map_err(|e| {
-        let _ = std::fs::rename(exe, &new);
-        let _ = std::fs::rename(&old, exe);
-        e.to_string()
-    })
+    watch(exe, &r.version.to_string(), trial)
 }
 /// Right after an update the program before it still watches over this one, and Windows keeps the file of whatever is running.
 fn make_room(old: &Path, time: Duration) {
@@ -216,6 +239,20 @@ mod tests {
         make_room(&old, Duration::from_secs(20));
         assert!(!old.exists());
         t.join().unwrap();
+    }
+    #[test]
+    fn the_one_before_comes_back_and_can_go_again() {
+        let dir = std::env::temp_dir().join(format!("smooth-back-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("swoon.exe");
+        std::fs::write(&exe, "2").unwrap();
+        assert!(change_places(&exe).is_err(), "nothing to go back to");
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "2");
+        std::fs::write(old(&exe), "1").unwrap();
+        change_places(&exe).unwrap();
+        assert_eq!((std::fs::read_to_string(&exe).unwrap(), std::fs::read_to_string(old(&exe)).unwrap()), ("1".into(), "2".into()));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
     /// Something that is not the program must leave the running one alone.
     #[test]

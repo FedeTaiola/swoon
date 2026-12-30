@@ -170,6 +170,10 @@ pub fn cartella() -> PathBuf {
 pub fn pronta() -> bool {
     cartella().join(PRONTA).exists()
 }
+/// Give the room back. It can be fetched again.
+pub fn togli() -> std::io::Result<()> {
+    std::fs::remove_dir_all(cartella())
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Intoppo {
     /// It was stopped.

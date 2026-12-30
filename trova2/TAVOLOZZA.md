@@ -20,6 +20,8 @@ Nel codice sta in un posto solo: `crates/shapes/src/tavolozza.rs`. Una prova (`i
 | Fiamma | `#E48038` | poca carica, consumi oltre l'80%, fine del nastro |
 | Ruggine | `#9A380E` | feste e avvisi sul tema chiaro |
 
+Eccezione approvata da Fede il 30/12: in «Lo sapevi?» del companion il mare è arancio. Vuol dire: qui impari un trucco.
+
 ## Sfondo di Start, da sinistra in alto a destra in basso
 | Momento | Colori |
 |---|---|

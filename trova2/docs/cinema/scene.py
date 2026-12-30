@@ -47,44 +47,94 @@ wait 800
  'companion': ('sera', dict(SCALE=4/3, sole=.68, MOUSE='0.62,0.78'), '''
 wait 700
 say pill-toast
-wait 1800
+wait 1700
 say pill-code
 wait 900
 to Copia 600
 click
 say pill-copied
-wait 1300
+wait 1200
 quiet
-wait 500
-to Assistente 350
+wait 700
+say pill-puntini
+wait 1100
+to Porta_il_caricatore 500
 wait 250
-open assist
-wait 2400
+open punto
+wait 2300
 close
+quiet
 wait 300
 to 0.62,0.78 600
+wait 500
+'''),
+ 'notizie': ('sera', dict(SCALE=4/3, sole=.68, MOUSE='0.62,0.6'), '''
+wait 500
+say pill-scena
+wait 700
+open assist
+wait 1800
+close
+wait 600
+say pill-pioggia
+wait 700
+open punto
+wait 1400
+close
+quiet
+wait 500
+say pill-next
+wait 700
+open next
+wait 1300
+close
+quiet
+wait 600
+'''),
+ 'pagine': ('sera', dict(SCALE=4/3, sole=.68, MOUSE='0.62,0.6'), '''
+wait 300
+say pill-timer
+wait 600
+open timer
+wait 1000
+close
+wait 500
+say pill-volume
+wait 600
+open level
+wait 1000
+close
+wait 500
+say pill-toast
+wait 600
+open note
+wait 1000
+close
+quiet
+wait 500
+open assist
+wait 1000
+close
 wait 500
 '''),
  'risposte': ('sera', dict(SCALE=4/3, sole=.68, MOUSE='0.62,0.6'), '''
 wait 500
 open assist
 wait 1100
-comp chiedi_cosa_ho_domani?
-wait 1400
-comp chiedi_cosa_ho_sabato?
+voce attesa
+wait 700
+voce breve
 wait 1100
-comp chiedi_piove_domani?
-wait 1400
-comp chiedi_quanto_spazio_ho?
-wait 1400
+comp chiedi_che_impegni_ho_domani?
+wait 1700
+voce scrivi
+wait 900
 comp pensa
-wait 900
-comp detto
-wait 1200
-comp lunga
-wait 900
+wait 1300
+comp chiedi_perché_il_cielo_è_blu?
+wait 2200
 comp
-wait 1200
+wait 700
 close
 wait 500
 '''),
@@ -207,6 +257,30 @@ wait 1100
 down
 wait 900
 close
+wait 700
+'''),
+ 'benvenuto': ('mattina', dict(SCALE=4/3, sole=.75, MOUSE='0.6,0.7'), '''
+wait 300
+open welcome0
+wait 900
+open welcome1
+wait 700
+pacchetto 2
+wait 500
+open welcome2
+wait 700
+open welcome3
+arriva 0.1
+wait 300
+arriva 0.3
+wait 300
+arriva 0.7
+wait 600
+open start
+wait 900
+galleria
+wait 900
+galleria via
 wait 700
 '''),
 }

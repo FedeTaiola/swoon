@@ -20,6 +20,10 @@ choice!(
     /// The cards of the left panel, from top to bottom.
     Card { Music, Links, Levels, Computer, Tray }
 );
+choice!(
+    /// A new version: say that it is there, put it in when nobody is at the computer, or do not even ask GitHub.
+    Updates { Tell, Auto, Never }
+);
 choice!(Span { Small, Medium, Large });
 choice!(
     /// What the notifications of a program may do: wait in the list, count on its icon, or speak in the pill as well.
@@ -54,8 +58,8 @@ choice!(
     Detail { Rings, Numbers, Names }
 );
 choice!(
-    /// Which news of the agents in T3 Code the pill tells: none, only when one cannot go on alone, or also when one is done.
-    Agents { Off, Needed, All }
+    /// Whether the icon of T3 Code tells that an agent cannot go on alone.
+    Agents { Off, Needed }
 );
 choice!(
     /// Where an AI account is shown.
@@ -73,6 +77,78 @@ choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
+
+choice!(
+    /// What a card at the bottom of Start is. An empty place leaves its room to the other one.
+    Scheda { Vuota, Usate, Cartelle, Youtube, Film, Google, Siti, Chiedi, Consumi }
+);
+choice!(
+    /// Who is asked what the computer does not know. The first two get the question with the address, at the others it is pasted.
+    Chi { DuckAi, ChatGpt, Gemini, Copilot, Claude, ClaudeCode }
+);
+
+impl Chi {
+    /// Who answers here: the one chosen, if he is on this computer.
+    pub fn scelto(ask: Option<Chi>, claude_code: bool) -> Chi {
+        match ask {
+            Some(Chi::ClaudeCode) | None if claude_code => Chi::ClaudeCode,
+            Some(Chi::ClaudeCode) | None => Chi::DuckAi,
+            Some(c) => c,
+        }
+    }
+    pub fn nome(self) -> &'static str {
+        match self {
+            Chi::DuckAi => "Duck.ai",
+            Chi::ChatGpt => "ChatGPT",
+            Chi::Gemini => "Gemini",
+            Chi::Copilot => "Copilot",
+            Chi::Claude => "Claude",
+            Chi::ClaudeCode => "Claude Code",
+        }
+    }
+    /// The page to open for a question, and whether it has to be pasted there. Tried on 30/12/2026: Copilot loses what
+    /// its address carries, Claude and Gemini do not take it.
+    pub fn pagina(self, q: &str) -> (String, bool) {
+        let q = q.trim();
+        // An address has its limits.
+        let lungo = q.len() > 1500;
+        let con = |base: &str, coda: &str| format!("{base}{}{coda}", crate::search::encode(q));
+        match self {
+            Chi::DuckAi if !q.is_empty() && !lungo => (con("https://duckduckgo.com/?q=", "&ia=chat"), false),
+            Chi::ChatGpt if !q.is_empty() && !lungo => (con("https://chatgpt.com/?q=", ""), false),
+            Chi::DuckAi => ("https://duck.ai/".into(), true),
+            Chi::ChatGpt => ("https://chatgpt.com/".into(), true),
+            Chi::Gemini => ("https://gemini.google.com/app".into(), true),
+            Chi::Copilot => ("https://copilot.microsoft.com/".into(), true),
+            Chi::Claude | Chi::ClaudeCode => ("https://claude.ai/new".into(), true),
+        }
+    }
+}
+
+/// The first page of Start.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Start {
+    /// Left and right; `None` until somebody chooses: then what suits this computer.
+    pub cards: Option<[Scheda; 2]>,
+    /// Addresses of the card with one's own sites.
+    pub sites: Vec<String>,
+}
+impl Start {
+    pub const SITES: usize = 4;
+    /// Put a card in a place. If the other one has it, they change places; both cannot be empty.
+    pub fn put(now: [Scheda; 2], at: usize, x: Scheda) -> [Scheda; 2] {
+        let (mut v, other) = (now, 1 - at);
+        if x == Scheda::Vuota && now[other] == Scheda::Vuota {
+            return now;
+        }
+        if x != Scheda::Vuota && now[other] == x {
+            v[other] = now[at];
+        }
+        v[at] = x;
+        v
+    }
+}
 
 impl Size {
     pub fn factor(self) -> f32 {
@@ -155,6 +231,8 @@ pub struct Config {
     pub look: Look,
     pub bar: Bar,
     pub home: Home,
+    pub photo: crate::foto::Foto,
+    pub start: Start,
     pub weather: WeatherCfg,
     pub search: SearchCfg,
     pub alerts: Alerts,
@@ -181,6 +259,7 @@ pub struct General {
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
+    pub updates: Updates,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -216,8 +295,6 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
-    /// The pill tells about music and agents too, as in smooth.
-    pub live: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -261,8 +338,6 @@ impl Bar {
 pub struct Home {
     /// Music controls below the windows of an app.
     pub media: bool,
-    /// Dragging something over the pill opens the clipboard.
-    pub stash: bool,
     /// The bell in the right panel, and Win+N.
     pub notifications: bool,
     pub focus_minutes: i64,
@@ -280,6 +355,8 @@ pub struct WeatherCfg {
 pub struct SearchCfg {
     pub engine: Engine,
     pub files: bool,
+    /// Without Everything only a part of the files is found, and that is fine: not said any more.
+    pub partly: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -296,8 +373,6 @@ pub struct Alerts {
     pub downloads: bool,
     /// Tell of what is about to begin.
     pub events: bool,
-    /// The day somebody was told that the disk is full and has seen it: that is enough for a week.
-    pub disk_seen: Option<crate::date::Date>,
     /// What the companion proposed and was told «not now», and the day: enough for that day.
     pub not_now: BTreeMap<String, crate::date::Date>,
     /// The programs somebody has chosen something for, by their id.
@@ -323,7 +398,17 @@ pub struct Games {
 pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
+    /// How the calendars look, in the order they count; empty until one of them is changed.
+    pub looks: Vec<Aspetto>,
     pub clipboard: bool,
+}
+/// A calendar by its address, of which only a number is kept: some addresses are secrets.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Aspetto {
+    pub id: u64,
+    pub color: u32,
+    pub others: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -340,6 +425,10 @@ pub struct Ai {
     pub count: Count,
     pub detail: Detail,
     pub warn: bool,
+    /// Who is asked in the companion; `None`: Claude Code if it is there, else Duck.ai.
+    pub ask: Option<Chi>,
+    /// The day of the month on which Claude is paid; 0: not said.
+    pub renews: u8,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Seat>,
 }
@@ -358,6 +447,7 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
+            updates: Updates::Tell,
         }
     }
 }
@@ -390,7 +480,6 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
-            live: false,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
@@ -403,7 +492,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, stash: true, notifications: true, focus_minutes: 25 }
+        Self { media: true, notifications: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -413,12 +502,12 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true }
+        Self { engine: Engine::Google, files: true, partly: false }
     }
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, downloads: true, events: true, disk_seen: None, not_now: BTreeMap::new(), apps: BTreeMap::new(), others: Voice::Speak }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, downloads: true, events: true, not_now: BTreeMap::new(), apps: BTreeMap::new(), others: Voice::Speak }
     }
 }
 impl Default for Games {
@@ -428,13 +517,13 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], looks: vec![], clipboard: true }
     }
 }
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, ask: None, renews: 0, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -471,6 +560,8 @@ impl Config {
             look: section(&t, "look"),
             bar: section(&t, "bar"),
             home: section(&t, "home"),
+            photo: section(&t, "photo"),
+            start: section(&t, "start"),
             weather: section(&t, "weather"),
             search: section(&t, "search"),
             alerts: section(&t, "alerts"),
@@ -529,6 +620,11 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.photo.repair();
+        if self.start.cards.is_some_and(|c| c[0] == c[1]) {
+            self.start.cards = None;
+        }
+        self.start.sites.truncate(Start::SITES);
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -547,6 +643,26 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_question_goes_with_the_address_only_where_it_arrives() {
+        assert_eq!(Chi::ChatGpt.pagina("quanto è 1&1"), ("https://chatgpt.com/?q=quanto%20%C3%A8%201%261".into(), false));
+        assert_eq!(Chi::Gemini.pagina("ciao"), ("https://gemini.google.com/app".into(), true));
+        assert!(Chi::DuckAi.pagina(&"a".repeat(2000)).1);
+    }
+    #[test]
+    fn the_cards_of_start_change_places_and_are_never_both_empty() {
+        use Scheda::*;
+        assert_eq!(Start::put([Youtube, Consumi], 1, Film), [Youtube, Film]);
+        assert_eq!(Start::put([Youtube, Consumi], 1, Youtube), [Consumi, Youtube]);
+        assert_eq!(Start::put([Youtube, Consumi], 0, Vuota), [Vuota, Consumi]);
+        assert_eq!(Start::put([Vuota, Consumi], 1, Vuota), [Vuota, Consumi]);
+        // The empty place goes where the card came from.
+        assert_eq!(Start::put([Vuota, Consumi], 0, Consumi), [Consumi, Vuota]);
+        let c = Config::parse("[start]\ncards = [\"film\", \"siti\"]");
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).start.cards, Some([Film, Siti]));
+        assert_eq!(Config::parse("[start]\ncards = [\"film\", \"film\"]").start.cards, None);
+        assert_eq!(Config::parse("").start.cards, None);
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

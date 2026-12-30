@@ -1,38 +1,31 @@
-//! The assistant beside the Windows button: a circle at rest, a pill while it has something to say, a panel when opened.
-use super::bar::{doing, music_color, percent, shot_place, spaced, volume_glyph, Flow, SHOT_ROUND};
-use super::trova::{due, knob};
+//! The companion beside the Windows button: a circle at rest, a pill while it has something to say, a page when opened.
+//! At rest there are two states: night, and it has nothing; the sun has risen, and it has one thing. Whoever clicks gets
+//! the page of what was seen before the click.
+use super::bar::{percent, shot_place, spaced, volume_glyph, Flow, SHOT_ROUND};
+use super::carta::{mezzo, mezzo_alto, Mezzo};
+use super::idea::Idea;
+use super::trova::due;
+use crate::compagno::Cosa;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::sea::{self, Mood};
-use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config};
+use smooth_core::color::Color;
 use smooth_core::date::{countdown, minutes, Date};
-use smooth_core::i18n::{plural, tr};
+use smooth_core::i18n::{capital, tr};
 use smooth_core::tavolozza::*;
 use smooth_core::{rect, Rect};
-use std::rc::Rc;
 
 /// How wide it opens. With the tools at their narrowest this still fits beside the Windows button on a small laptop.
 pub const W: f32 = 300.0;
 pub const PAD: f32 = 16.0;
-const HEAD: f32 = 50.0;
-/// The sea over the first page, and what is said below it.
-pub const SEA_H: f32 = 112.0;
-const SAID: f32 = 58.0;
-/// More room where a number is the news.
-const NUMBER: f32 = 22.0;
-/// The thin line over what it noticed, and one of the two bars.
-const EDGE: f32 = 24.0;
-const BAR: f32 = 20.0;
-const ROW: f32 = 36.0;
-/// The name of a group, and a line of what was told.
-const GROUP: f32 = 26.0;
-const LINE: f32 = 34.0;
-const EVENT: f32 = 40.0;
-pub const BUTTON: f32 = 34.0;
-/// Of the words of a notification.
-const TALLEST: f32 = 130.0;
+/// The sky and the sea over a page, and the air below them.
+pub const SEA_H: f32 = 113.0;
+const SOTTO: f32 = 4.0;
+/// Every button of its pages, the second one beside the first, and the air above them.
+pub const BUTTON: f32 = 36.0;
+const NO: f32 = 86.0;
+pub const TASTI: f32 = 16.0 + BUTTON;
 /// The longest text while closed, and beside a second timer.
 const TEXT: (f32, f32) = (216.0, 150.0);
 
@@ -42,19 +35,11 @@ pub const SEA: &str = "sea:";
 
 /// The mark of the app in a circle.
 pub fn onda(ui: &Ui, r: Rect) {
-    sea::still(ui.p, r, Mood::Calm);
+    sea::marchio(ui.p, r);
 }
-/// The same in a mood. It moves.
-fn mark(ui: &mut Ui, r: Rect, mood: Mood) {
+/// The sea, which moves.
+pub fn mark(ui: &mut Ui, r: Rect, mood: Mood) {
     ui.out.sprites.push(Sprite { key: SEA.into(), r, draw: Drawn::Sea(mood), magnify: false, tilt: 0.0 });
-}
-/// What it is like while there is nothing to say.
-fn at_ease(st: &State) -> Mood {
-    if st.track.as_ref().is_some_and(|t| t.playing) {
-        Mood::Music
-    } else {
-        Mood::Calm
-    }
 }
 /// A sign on a round ground: blue, or orange when it is a warning.
 fn sign(ui: &Ui, r: Rect, glyph: char, warn: bool) {
@@ -68,6 +53,12 @@ fn sign(ui: &Ui, r: Rect, glyph: char, warn: bool) {
     // The loudspeaker stands to the left in its own box.
     let r = if g::VOLUME.contains(&glyph) { r.offset(size * 0.09, 0.0) } else { r };
     ui.p.icon(glyph, r, size, if warn { INCHIOSTRO } else { Color::WHITE });
+}
+/// Windows has no sign for an umbrella.
+fn ombrello(ui: &Ui, r: Rect) {
+    ui.p.fill_slant(r, r.w / 2.0, CELESTE, BLU);
+    ui.p.vector("M5,12.2 C5,3.4 19,3.4 19,12.2 Z", (r.x, r.y), None, Color::WHITE);
+    ui.p.vector("M12,12 L12,17 C12,19.4 8.6,19.4 8.6,17", (r.x, r.y), Some(1.8), Color::WHITE);
 }
 fn from_whom(ui: &Ui, n: &smooth_platform::notify::Note, r: Rect) {
     match Color::parse(&n.body) {
@@ -112,7 +103,8 @@ pub(super) fn pill(f: &mut Flow, st: &State) {
     let most = if second.is_some() { TEXT.1 } else { TEXT.0 };
     if now == Pill::Idle {
         // In line with the pictures of the apps.
-        return f.add(REST, |ui, r| mark(ui, r.center(REST, REST).offset(0.0, -1.0), at_ease(st)));
+        let mood = if st.comp.sole { Mood::Sole } else { Mood::Calm };
+        return f.add(REST, |ui, r| mark(ui, r.center(REST, REST).offset(0.0, -1.0), mood));
     }
     f.gap(8.0);
     const S: f32 = 24.0;
@@ -136,10 +128,7 @@ pub(super) fn pill(f: &mut Flow, st: &State) {
             let n = &toast.note;
             f.add(S, |ui, r| {
                 let r = r.center(S, S);
-                match toast.mood() {
-                    Some(m) => mark(ui, r, m),
-                    None => from_whom(ui, n, r),
-                }
+                if toast.failed { sign(ui, r, g::INFO, true) } else { from_whom(ui, n, r) }
             });
             f.gap(10.0);
             let body = n.body.replace('\n', " · ");
@@ -164,18 +153,15 @@ pub(super) fn pill(f: &mut Flow, st: &State) {
         }
         Pill::Code => {
             let Some(k) = &st.code else { return };
-            f.add(S, |ui, r| {
-                let r = r.center(S, S);
-                if k.copied {
-                    mark(ui, r, Mood::Happy)
-                } else {
-                    sign(ui, r, g::KEY, false)
-                }
-            });
+            f.add(S, |ui, r| sign(ui, r.center(S, S), if k.copied { g::CHECK } else { g::KEY }, false));
             f.gap(10.0);
-            f.text(&spaced(&k.digits), 16.0, 600, c.text);
-            f.gap(10.0);
-            f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
+            if k.copied {
+                f.text(due("Copiato", "Copied"), 14.0, 400, c.text);
+            } else {
+                f.text(&spaced(&k.digits), 16.0, 600, c.text);
+                f.gap(10.0);
+                f.icon(g::COPY, 14.0, c.dim);
+            }
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
@@ -196,57 +182,18 @@ pub(super) fn pill(f: &mut Flow, st: &State) {
         }
         Pill::Next(start, title) => {
             let min = ((start - st.now + 59) / 60).clamp(0, 99) as u8;
-            f.add(S, |ui, r| mark(ui, r.center(S, S), if min > 0 { Mood::Soon(min) } else { Mood::Calm }));
+            f.add(S, |ui, r| mark(ui, r.center(S, S), if min > 0 { Mood::Soon(min) } else { Mood::Sole }));
             f.gap(10.0);
             f.words(&title, &until(st, start), most, c.text);
         }
         Pill::Punto => {
             let Some(p) = &st.comp.forte else { return };
-            f.add(S, |ui, r| sign(ui, r.center(S, S), p.glyph, false));
-            f.gap(10.0);
-            f.words(&p.title, &p.sub, most, c.text);
-        }
-        Pill::Ciak => {
-            let Some(k) = &st.comp.ciak else { return };
-            let t = countdown(k.inizio.elapsed().as_secs() as i64);
-            f.add(S, |ui, r| ui.p.circle(r.cx(), r.cy(), 6.0, ARANCIO));
-            f.gap(8.0);
-            f.sized(&t, if t.len() > 5 { "0:00:00" } else { "00:00" }, 15.0, 400, c.text);
-            f.gap(8.0);
-            f.text(due("notifiche zitte", "all quiet"), 12.0, 400, c.dim);
-        }
-        Pill::Disk => {
-            f.add(S, |ui, r| sign(ui, r.center(S, S), g::DISK, true));
-            f.gap(10.0);
-            let free = st.disk.map_or(0, |d| d.0);
-            f.words(due("Disco quasi pieno", "Disk nearly full"), &tr("{} free").replace("{}", &bytes(free)), most, c.text);
-        }
-        Pill::Agents => {
-            let list = st.busy_agents();
-            let Some(a) = list.first() else { return };
-            let col = if a.phase.waits() { c.warn } else { c.text };
-            f.add(S, |ui, r| match st.t3() {
-                Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(S, S)),
-                None => sign(ui, r.center(S, S), g::CODE, false),
+            f.add(S, |ui, r| match p.segno {
+                Some(s) => sign(ui, r.center(S, S), s, false),
+                None => ombrello(ui, r.center(S, S)),
             });
             f.gap(10.0);
-            let n = list.len() as u64;
-            match n {
-                1 => f.words(&a.title, doing(a.phase), most, col),
-                _ if a.phase.waits() => f.words(&plural(n, "agent waits for you", "agents wait for you"), "T3 Code", most, col),
-                _ => f.words(&plural(n, "agent at work", "agents at work"), "T3 Code", most, col),
-            }
-        }
-        Pill::Media => {
-            let Some(t) = &st.track else { return };
-            f.add(S, |ui, r| match &st.cover {
-                Some(k) => ui.p.image(&k.1, r.center(S, S), S / 2.0, 1.0),
-                None => ui.picture(&IconRef::App(t.app.clone()), r.center(S, S)),
-            });
-            f.gap(10.0);
-            f.words(&t.title, &t.artist, most, c.text);
-            f.gap(10.0);
-            f.add(24.0, |ui, r| ui.out.wave = Some((r.center(24.0, 18.0), music_color(st))));
+            f.text(&p.title, 14.0, 400, c.text);
         }
     }
     if let Some(t) = second {
@@ -274,25 +221,17 @@ pub fn click(st: &State) -> Option<(String, Act)> {
         Pill::Volume => open(tr("Volume").into(), Assist::Volume),
         Pill::Timer => open(tr("Timer").into(), Assist::Timer),
         Pill::Next(_, title) => open(title, Assist::Next),
-        Pill::Punto => open(st.comp.forte.as_ref().map_or(String::new(), |p| format!("{} {}", p.title, p.sub)), Assist::Rest),
-        Pill::Ciak => open(due("Stai registrando", "You are recording").into(), Assist::Rest),
-        Pill::Disk => open(due("Disco quasi pieno", "Disk nearly full").into(), Assist::Disk),
+        Pill::Punto => open(st.comp.forte.as_ref()?.title.clone(), Assist::Punto),
         Pill::Toast => {
             let t = st.toast.as_ref()?;
             let name = format!("{}: {}. {}", t.note.app, t.note.title, t.note.body);
             match &t.to {
                 To::Sender | To::Limits => open(name, Assist::Note),
-                To::Thread(id) => Some((name, Act::Agent(id.clone()))),
                 To::Update => Some((name, Act::Open(What::Update))),
             }
         }
         Pill::Shot => Some((tr("Screenshot").into(), Act::Open(What::Shot))),
         Pill::Code => Some((format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode)),
-        Pill::Agents => Some(match st.busy_agents()[..] {
-            [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
-            _ => ("T3 Code".into(), st.t3().map_or(Act::None, |a| Act::App(a.id.clone()))),
-        }),
-        Pill::Media => st.track.as_ref().map(|t| (format!("{} – {}", t.title, t.artist), Act::Toggle(What::Quick(Quick::Music)))),
     }
 }
 
@@ -301,411 +240,268 @@ pub fn topic(st: &State, t: Assist) -> Assist {
     match t {
         Assist::Timer if st.timer.is_none() => Assist::Rest,
         Assist::Note if st.reading.is_none() => Assist::Rest,
-        Assist::Disk if st.disk.is_none() => Assist::Rest,
+        Assist::Next if prossimo(st).is_none() => Assist::Rest,
+        Assist::Punto if st.comp.punto.is_none() => Assist::Rest,
         t => t,
     }
 }
-/// What is still to come today: when, what and where.
-pub fn ahead(st: &State) -> Vec<(i64, String, String)> {
-    let now = st.now;
-    st.agenda(st.today()).into_iter().filter(|e| e.1 > now || e.0 >= now - 300).map(|e| (e.0, e.2, e.3)).take(4).collect()
+/// What begins next today: when, and what.
+fn prossimo(st: &State) -> Option<(i64, String)> {
+    let e = st.agenda(st.today()).into_iter().find(|e| e.0 >= st.now - 300 && minutes(e.0) != 0)?;
+    Some((e.0, e.2))
 }
-fn words_height(sh: &Shared, body: &str) -> f32 {
-    if body.is_empty() {
-        return 0.0;
-    }
-    sh.measure(body, 12.5, 400, Some(W - 2.0 * PAD)).1.min(TALLEST).ceil() + 14.0
+/// Somebody speaks to it or writes, or it answers: then the whole page is sea.
+pub fn dialogo(st: &State) -> bool {
+    st.comp.voce.is_some() || st.comp.carta.is_some() || super::risposte::scrive(st)
 }
 
+/// The page there is, whatever has led to it: all of them are laid out in the same way.
+fn foglio(st: &State, t: Assist) -> Idea {
+    let niente = || Some(("", Act::None));
+    match t {
+        Assist::Timer => {
+            let Some(t) = &st.timer else { return Idea::default() };
+            let ends = if t.paused.is_some() { due("In pausa", "Paused").into() } else { format!("{} {}", due("Finisce alle", "Ends at"), st.clock(minutes(st.now + t.left().as_secs() as i64))) };
+            let resta = (t.left().as_secs_f32() / t.total.max(1) as f32 * 100.0).round().clamp(0.0, 100.0) as u8;
+            Idea { sopra: word(t), title: left(t), sub: ends, number: true, no: niente(), mood: Mood::Tempo(resta), ..Default::default() }
+        }
+        Assist::Volume => {
+            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
+            Idea { sopra: tr("Volume"), title: percent(v), number: true, no: niente(), mood: Mood::Volume((v * 100.0).round() as u8), mezzo: Mezzo::Volume, ..Default::default() }
+        }
+        Assist::Next => {
+            let Some((start, title)) = prossimo(st) else { return Idea::default() };
+            let min = ((start - st.now + 59) / 60).clamp(0, 99) as u8;
+            Idea {
+                id: format!("{PRESTO}{start}"),
+                title,
+                sub: capital(&until(st, start)),
+                yes: (due("Apri calendario", "Open calendar"), Act::Open(What::Home)),
+                mood: if min > 0 { Mood::Soon(min) } else { Mood::Calm },
+                ..Default::default()
+            }
+        }
+        Assist::Punto => st.comp.punto.clone().unwrap_or_default(),
+        Assist::Note => {
+            let Some(n) = &st.reading else { return Idea::default() };
+            let title = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
+            let sub = format!("{}, {}", n.app, quando(st, n.at));
+            let testo = n.body.trim().to_string();
+            let mezzo = match testo {
+                t if t.is_empty() => Mezzo::Niente,
+                t if n.face.is_some() => Mezzo::Bolla(t),
+                t => Mezzo::Testo(t),
+            };
+            let via = Some((due("Non ora", "Not now"), Act::Close));
+            let (yes, no) = match &n.link {
+                // Something that starts is only shown where it is.
+                Some(path) if n.aumid.is_empty() && smooth_core::downloads::starts_something(path) => ((due("Nella cartella", "Show in folder"), Act::Reveal(path.clone())), via),
+                Some(path) if n.aumid.is_empty() => ((tr("Open"), Act::Url(path.clone())), Some((due("Cartella", "Folder"), Act::Reveal(path.clone())))),
+                _ if n.aumid.is_empty() => ((due("Va bene", "All right"), Act::NoteDismiss(n.id)), niente()),
+                _ => ((tr("Open"), Act::NoteOpen(n.id)), via),
+            };
+            Idea { title, sub, yes, no, mood: Mood::Vuoto, mezzo, ..Default::default() }
+        }
+        Assist::Rest => super::idea::idea(st).unwrap_or_else(|| Idea { title: due("Cosa vuoi sapere?", "What would you like to know?").into(), no: niente(), ..Default::default() }),
+        Assist::Screen => Idea::default(),
+    }
+}
+/// The page of a screenshot is one of them too.
+fn schermata() -> Idea {
+    Idea { sopra: due("Schermata", "Screenshot"), title: due("Trascinala dove vuoi", "Drag it anywhere").into(), no: Some(("", Act::None)), mezzo: Mezzo::Schermata, ..Default::default() }
+}
+/// An event that was put off is called so, with its beginning.
+pub const PRESTO: &str = "soon";
+/// `adesso`, `5 min fa`, or the hour.
+fn quando(st: &State, at: i64) -> String {
+    let fa = smooth_platform::util::now() - at;
+    match fa / 60 {
+        _ if at == 0 || fa < 60 => due("adesso", "now").into(),
+        m if m < 60 => due("{} min fa", "{} min ago").replace("{}", &m.to_string()),
+        _ => st.clock(minutes(st.now - fa)),
+    }
+}
+
+/// What is at the bottom of a page.
+enum Fondo {
+    Niente,
+    Uno,
+    /// Speak or write, as wide as each other.
+    Domanda,
+    Timer,
+    Schermata,
+}
+fn fondo(t: Option<Assist>, i: &Idea) -> Fondo {
+    match t {
+        None => Fondo::Schermata,
+        Some(Assist::Timer) => Fondo::Timer,
+        Some(Assist::Rest) if i.id.is_empty() => Fondo::Domanda,
+        _ if i.yes.0.is_empty() => Fondo::Niente,
+        _ => Fondo::Uno,
+    }
+}
+fn titolo_alto(sh: &Shared, i: &Idea) -> f32 {
+    if i.number { 42.0 } else { sh.measure(&i.title, 20.0, 400, Some(W - 2.0 * PAD)).1.ceil().clamp(26.0, 78.0) }
+}
+fn alto(st: &State, sh: &Shared, i: &Idea, f: &Fondo) -> f32 {
+    let sub = if i.sub.is_empty() { 0.0 } else { 21.0 };
+    SEA_H + SOTTO + titolo_alto(sh, i) + sub + mezzo_alto(st, sh, i) + if matches!(f, Fondo::Niente) { 0.0 } else { TASTI } + PAD
+}
 pub fn size(st: &State, sh: &Shared, t: Assist) -> (f32, f32) {
     let h = match topic(st, t) {
-        Assist::Rest if st.comp.voce.is_some() => SEA_H - PAD + super::voce::alto(st, sh, st.comp.voce.as_ref().unwrap()),
-        // Its answer is all there is.
-        Assist::Rest if st.comp.carta.is_some() => super::risposte::alta(st, sh, st.comp.carta.as_ref().unwrap()),
-        Assist::Rest => {
-            let idea = super::idea::current(st);
-            let told = if st.told.is_empty() { 0.0 } else { GROUP + LINE * st.told.len() as f32 };
-            let buttons = idea.as_ref().map_or(0.0, |i| {
-                let two = if i.yes.0.is_empty() && i.no.is_none() { 0.0 } else { BUTTON + 10.0 };
-                two + super::carta::mezzo_alto(st, sh, i) + super::carta::piede_alto(i) + super::carta::CAMPO + if st.comp.mem.memo.is_empty() { 0.0 } else { LINE }
-            });
-            let buttons = if idea.is_some() { buttons } else { super::carta::CAMPO + if st.comp.mem.memo.is_empty() { 0.0 } else { LINE } };
-            let timer = if st.timer.is_some() { ROW } else { 0.0 };
-            let noticed = super::idea::noticed(st, idea.as_ref()).map_or(0.0, |n| EDGE + if n.bars.is_some() { 2.0 * BAR } else { LINE - 8.0 });
-            let number = if idea.as_ref().is_some_and(|i| i.number) { NUMBER } else { 0.0 };
-            // It begins at the very top, without a margin.
-            SEA_H - PAD + SAID + number + buttons + timer + noticed + told + st.why.and_then(|i| st.told.get(i)).map_or(0.0, |t| why_height(sh, t))
+        Assist::Screen => super::giornata::height(st) + 2.0 * PAD,
+        Assist::Rest if dialogo(st) => super::risposte::alta(st, sh),
+        t => {
+            let i = foglio(st, t);
+            alto(st, sh, &i, &fondo(Some(t), &i))
         }
-        Assist::Timer => HEAD + 42.0 + 8.0 + 16.0 + BUTTON,
-        Assist::Volume => HEAD + 27.0 + 40.0 * st.sound.sessions.len().min(5) as f32 + if st.sound.sessions.is_empty() { 0.0 } else { 10.0 },
-        Assist::Next => HEAD + EVENT * ahead(st).len().max(1) as f32 + 12.0 + BUTTON,
-        Assist::Note => {
-            let n = st.reading.as_ref().unwrap();
-            HEAD + words_height(sh, &n.body) + BUTTON + if n.aumid.is_empty() { 0.0 } else { 8.0 + 28.0 }
-        }
-        Assist::Disk => HEAD + 8.0 + 16.0 + BUTTON,
-        Assist::Screen => super::giornata::height(st),
     };
-    (W, h + 2.0 * PAD)
+    (W, h.ceil())
+}
+pub fn shot_size(st: &State, sh: &Shared) -> (f32, f32) {
+    (W, alto(st, sh, &schermata(), &Fondo::Schermata))
 }
 
-/// The reason a line opens on, with its button.
-fn why_height(sh: &Shared, t: &Told) -> f32 {
-    16.0 + sh.measure(&t.why, 12.0, 400, Some(W - 2.0 * PAD - 20.0)).1.ceil() + if t.stop.is_some() { 32.0 } else { 0.0 } + 4.0
-}
-/// What the pill is saying right now, and why. Volume and timer come from the user: they are not news.
-pub fn told(st: &State) -> Option<Told> {
-    let secs = |n| due("Resta {} secondi.", "It stays for {} seconds.").replace("{}", &format!("{n}"));
-    let set = |f: fn(&mut Config)| Act::Set(Rc::new(f));
-    let (id, glyph, title, why, stop) = match st.pill() {
-        Pill::Shot => (
-            format!("shot{}", st.shot?.id),
-            g::CAMERA,
-            tr("Screenshot").to_string(),
-            format!("{} {}", due("Hai fatto una schermata.", "You took a screenshot."), secs(st.cfg.alerts.seconds)),
-            Some((due("Non offrirmi le schermate", "Do not offer screenshots").to_string(), set(|c| c.alerts.shots = false))),
-        ),
-        Pill::Code => {
-            let k = st.code.as_ref()?;
-            (
-                format!("code{}", k.digits),
-                g::KEY,
-                format!("{} {}", tr("Code"), spaced(&k.digits)),
-                format!("{} {}", due("Una notifica conteneva un codice.", "There was a code in a notification."), secs(45)),
-                Some((due("Non mostrare i codici", "Do not show codes").to_string(), set(|c| c.alerts.codes = false))),
-            )
-        }
-        Pill::Next(start, title) => (
-            format!("next{start}{title}"),
-            g::CALENDAR,
-            title,
-            due("È nel calendario e iniziava entro 15 minuti.", "It is in the calendar and was to begin within 15 minutes.").into(),
-            Some((due("Non avvisarmi degli eventi", "Do not tell me about events").to_string(), set(|c| c.alerts.events = false))),
-        ),
-        Pill::Punto => {
-            let p = st.comp.forte.as_ref()?;
-            (format!("punto{}", p.id), p.glyph, format!("{} {}", p.title, p.sub), p.why.clone(), None)
-        }
-        Pill::Disk => {
-            let day = st.today();
-            (
-                format!("disk{}", day.key()),
-                g::DISK,
-                due("Disco quasi pieno", "Disk nearly full").into(),
-                due("Resta libero meno del 10% del disco.", "Less than 10% of the disk is free.").into(),
-                Some((due("Non dirmelo per una settimana", "Not again for a week").to_string(), Act::Set(Rc::new(move |c| c.alerts.disk_seen = Some(day))))),
-            )
-        }
-        Pill::Toast => {
-            let t = st.toast.as_ref()?;
-            let n = &t.note;
-            let (why, stop) = match &t.to {
-                To::Limits => (due("Un limite AI è cambiato.", "An AI limit has changed.").into(), Some((due("Non avvisarmi dei limiti", "Do not tell me about limits").to_string(), set(|c| c.ai.warn = false)))),
-                To::Thread(_) => (due("Un agente di T3 Code si è fermato o ha finito.", "An agent of T3 Code has stopped or is done.").into(), Some((due("Non parlarmi degli agenti", "Do not tell me about agents").to_string(), set(|c| c.alerts.agents = Agents::Off)))),
-                To::Update => (due("Riguarda la versione di Swoon.", "It is about the version of Swoon.").into(), None),
-                To::Sender if n.aumid.is_empty() && n.link.is_some() => (
-                    due("Uno scaricamento è finito.", "A download is complete.").to_string(),
-                    Some((due("Non dirmi dei file scaricati", "Do not tell me about downloads").to_string(), set(|c| c.alerts.downloads = false))),
-                ),
-                To::Sender if n.aumid.is_empty() => (due("È la risposta a qualcosa che hai fatto o avviato.", "It is the answer to something you did or started.").to_string(), None),
-                To::Sender => (
-                    due("{} è tra le app che possono parlare.", "{} is one of the apps that may speak.").replace("{}", &n.app),
-                    Some((format!("{} {}", due("Zittisci", "Mute"), n.app), Act::Hush(n.aumid.clone()))),
-                ),
-            };
-            (format!("note{}{}{}", n.id, n.at, n.title), g::BELL, if n.title.is_empty() { n.app.clone() } else { n.title.clone() }, why, stop)
-        }
-        _ => return None,
-    };
-    Some(Told { id, glyph, title, at: st.now, why, stop })
-}
-fn group(ui: &Ui, a: &mut Rect, name: &str) {
-    ui.text(name, rect(a.x, a.y + 6.0, a.w, 16.0), 11.0, 400, ui.c.dim);
-    a.cut_top(GROUP);
-}
-
-/// The way back to the first page, on all the others.
-pub fn back(ui: &mut Ui, r: Rect) {
-    ui.icon_button(r.center(30.0, 30.0), g::BACK, tr("Back"), Act::Open(What::Assist(Assist::Rest)));
-}
-/// The way back, a sign and two lines. Returns where the sign is.
-fn page(ui: &mut Ui, a: &mut Rect, title: &str, sub: &str) -> Rect {
-    let mut r = a.cut_top(HEAD);
-    back(ui, rect(r.x - 6.0, r.y, 30.0, 38.0));
-    r.cut_left(30.0);
-    head(ui, &mut r, title, sub)
-}
-/// A sign and two lines. Returns where the sign is.
-fn head(ui: &mut Ui, a: &mut Rect, title: &str, sub: &str) -> Rect {
-    let mut r = a.cut_top(HEAD);
-    r.h = 38.0;
-    let s = r.cut_left(38.0);
-    r.cut_left(11.0);
-    // Rather a little smaller than cut off.
-    let size = (15.0 * r.w / (ui.p.measure(title, 15.0, 400) + 2.0)).clamp(11.5, 15.0);
-    ui.text(title, rect(r.x, r.y, r.w, 21.0), size, 400, ui.c.text);
-    ui.text(sub, rect(r.x, r.y + 20.0, r.w, 17.0), 11.5, 400, ui.c.dim);
-    s
-}
-fn row(ui: &mut Ui, r: Rect, glyph: char, name: &str, value: &str, warn: bool, act: Act) {
+/// A button of a page. Light runs along the first one.
+pub fn tasto(ui: &mut Ui, r: Rect, glyph: Option<char>, label: &str, kind: Kind, act: Act) {
     let c = ui.c;
-    let mut a = r;
-    ui.p.icon(glyph, a.cut_left(20.0), 14.0, if warn { c.warn } else { c.accent });
-    a.cut_left(10.0);
-    let w = ui.p.measure(value, 11.5, 400).min(120.0) + 2.0;
-    ui.right(value, a.cut_right(w), 11.5, 400, if warn { c.warn } else { c.dim });
-    a.cut_right(8.0);
-    ui.text(name, a, 12.5, 400, c.text);
-    ui.spot(r.inset(-6.0, 1.0), name, 10.0, act).detail = value.into();
+    let fg = match kind {
+        Kind::Primary => {
+            ui.p.fill_slant(r, 8.0, CELESTE.mix(BLU, 0.25), BLU);
+            Color::WHITE
+        }
+        Kind::Normal => {
+            ui.p.fill(r, 8.0, c.track);
+            c.text
+        }
+        Kind::Mare => {
+            ui.p.fill(r, 8.0, FONDALE);
+            Color::WHITE
+        }
+        Kind::Quiet => c.dim,
+    };
+    let w = ui.p.measure(label, 14.0, 400).ceil() + 2.0;
+    let mut q = r.center((w + glyph.map_or(0.0, |_| 24.0)).min(r.w - 4.0), r.h);
+    if let Some(g) = glyph {
+        ui.p.icon(g, q.cut_left(17.0), 16.0, fg);
+        q.cut_left(7.0);
+    }
+    ui.text(label, q, 14.0, 400, fg);
+    ui.spot(r, label, 8.0, act);
 }
-fn bar(ui: &Ui, r: Rect, v: f32, warn: bool, c: &Palette) {
-    ui.p.fill(r, r.h / 2.0, c.track);
-    let f = rect(r.x, r.y, (r.w * v.clamp(0.0, 1.0)).max(r.h), r.h);
-    if warn {
-        ui.p.fill(f, r.h / 2.0, ARANCIO);
-    } else {
-        ui.p.fill_gradient(f, r.h / 2.0, &[(0.0, CELESTE), (1.0, BLU)], true);
+/// Speak and write, each half.
+pub fn parla_scrivi(ui: &mut Ui, r: Rect, mare: bool) {
+    for ((glyph, nome, act), q) in [(g::MIC, due("Parla", "Speak"), Act::Comp(Cosa::Parla)), (g::KEYBOARD, due("Scrivi", "Write"), Act::Field(Field::Chiedi))].into_iter().zip(r.columns(2, 8.0)) {
+        if mare {
+            tasto(ui, q, Some(glyph), nome, Kind::Mare, act);
+        } else {
+            ui.p.fill(q, 8.0, ui.c.accent.alpha(0.16));
+            let c = std::mem::replace(&mut ui.c.dim, ui.c.accent);
+            tasto(ui, q, Some(glyph), nome, Kind::Quiet, act);
+            ui.c.dim = c;
+        }
     }
 }
-
-/// A day over the usual one: how long each is, and how much.
-fn compare(ui: &mut Ui, r: Rect, two: &[(&'static str, i64); 2], n: &super::idea::Noticed, act: Act) {
-    let c = ui.c;
-    let wide = |f: &dyn Fn(&(&'static str, i64)) -> f32| f(&two[0]).max(f(&two[1])).ceil() + 2.0;
-    let name = wide(&|b| ui.p.measure(b.0, 12.0, 400));
-    let time = wide(&|b| ui.p.measure(&smooth_core::i18n::span(b.1), 12.0, 400));
-    let most = two[0].1.max(two[1].1).max(1) as f32;
-    let mut a = r;
-    for (i, (what, secs)) in two.iter().enumerate() {
-        let mut l = a.cut_top(BAR);
-        let col = if i == 0 { c.text } else { c.dim };
-        ui.text(what, l.cut_left(name), 12.0, 400, col);
-        ui.right(&smooth_core::i18n::span(*secs), l.cut_right(time), 12.0, 400, col);
-        let l = l.inset(12.0, 0.0);
-        ui.p.fill(rect(l.x, l.cy() - 2.0, (l.w * *secs as f32 / most).max(4.0), 4.0), 2.0, if i == 0 { c.accent } else { c.faint });
+/// Who is there instead of the sun: a face with the program it writes with, or the picture of the program.
+fn capo(ui: &mut Ui, n: &smooth_platform::notify::Note) {
+    let (st, app) = (ui.st, IconRef::App(ui.st.sender(n)));
+    let face = n.face.as_ref().and_then(|f| st.icon(&format!("{}{}", crate::icons::FACE, f.path)));
+    if let Some(b) = face {
+        let r = rect(198.0, 15.0, 60.0, 60.0);
+        ui.p.image(&b, r, 30.0, 1.0);
+        ui.p.circle(251.0, 66.0, 13.5, Color::WHITE);
+        return ui.picture(&app, rect(241.0, 56.0, 20.0, 20.0));
     }
-    ui.spot(r.inset(-6.0, -3.0), &n.words, 8.0, act).detail = n.value.clone();
+    let r = rect(198.0, 15.0, 60.0, 60.0);
+    if n.aumid.is_empty() && n.link.is_none() {
+        return onda(ui, r);
+    }
+    ui.p.fill(r, 14.0, Color::WHITE);
+    match &n.link {
+        Some(path) if n.aumid.is_empty() => ui.picture(&IconRef::File(path.clone()), r.center(40.0, 40.0)),
+        _ => ui.picture(&app, r.center(42.0, 42.0)),
+    }
 }
 
 pub fn draw(ui: &mut Ui, t: Assist) {
-    let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area().inset(PAD, PAD);
+    let st = ui.st;
     match topic(st, t) {
-        Assist::Rest if st.comp.voce.is_some() => {
-            let v = st.comp.voce.as_ref().unwrap();
-            mark(ui, rect(0.0, 0.0, W, SEA_H), v.mood(std::time::Instant::now()));
-            a.cut_top(SEA_H - PAD);
-            super::voce::draw(ui, a, v);
+        Assist::Screen => {
+            let a = ui.p.area().inset(PAD, PAD);
+            super::giornata::draw(ui, a)
         }
-        Assist::Rest if st.comp.carta.is_some() => {
-            let i = st.comp.carta.as_ref().unwrap();
-            // The sea goes up a little: the words are what counts.
-            mark(ui, rect(0.0, -super::risposte::SU, W, SEA_H), if i.mood == Mood::Calm { at_ease(st) } else { i.mood });
-            super::risposte::draw(ui, i);
-        }
-        Assist::Rest => {
-            let idea = super::idea::current(st);
-            mark(ui, rect(0.0, 0.0, W, SEA_H), idea.as_ref().map(|i| i.mood).filter(|m| *m != Mood::Calm).unwrap_or(at_ease(st)));
-            a.cut_top(SEA_H - PAD);
-            let number = idea.as_ref().is_some_and(|i| i.number);
-            let (big, line) = if number { (40.0, 46.0) } else { (20.0, 26.0) };
-            let top = a.cut_top(SAID + if number { NUMBER } else { 0.0 });
-            // In the sky, away from the words. The sea lies over everything that is painted here.
-            let gear = rect(W - 39.0, 7.0, 32.0, 32.0);
-            ui.out.sprites.push(Sprite { key: Sprite::IN_THE_SKY.into(), r: gear.center(16.0, 16.0), draw: Drawn::Sign(g::SETTINGS, Color::WHITE.alpha(0.8)), magnify: false, tilt: 0.0 });
-            ui.spot(gear, due("Impostazioni di Swoon", "Settings of Swoon"), 16.0, Act::Open(What::Settings(Page::General)));
-            let (title, sub) = match &idea {
-                Some(i) => (i.title.clone(), i.sub.clone()),
-                None => {
-                    let next = ahead(st).into_iter().find(|e| e.0 > st.now);
-                    let sub = next.map_or(due("Tutto tranquillo", "All is quiet").into(), |e| format!("{} · {}", st.clock(minutes(e.0)), e.1));
-                    (super::saluti::greet(st, st.name(), st.disk_full()), sub)
-                }
-            };
-            // Rather a little smaller than cut off.
-            let size = (big * top.w / (ui.p.measure(&title, big, 400) + 2.0)).clamp(12.5, big);
-            // Room for the tails of its letters.
-            ui.text(&title, rect(top.x, top.y - 1.0, top.w, line + 6.0), size, 400, c.text);
-            ui.text(&sub, rect(top.x, top.y + 2.0 + line, top.w, 18.0), 12.5, 400, c.dim);
-            if let Some(i) = &idea {
-                let h = super::carta::mezzo_alto(st, ui.p.shared(), i);
-                super::carta::mezzo(ui, a.cut_top(h), i);
-                let (no, less) = i.no.clone().unwrap_or((due("Non ora", "Not now"), Act::NotNow(i.id.clone())));
-                match (i.yes.0, no) {
-                    // The user is asked for nothing.
-                    ("", _) if i.no.is_none() => {}
-                    (yes, no) => {
-                        let mut r = a.cut_top(BUTTON);
-                        if yes.is_empty() {
-                            ui.slim(r, None, no, Kind::Normal, less);
-                        } else {
-                            if !no.is_empty() {
-                                let q = r.cut_right(ui.p.measure(no, 13.0, 400).ceil() + 30.0);
-                                r.cut_right(8.0);
-                                ui.slim(q, None, no, Kind::Quiet, less);
-                            }
-                            ui.slim(r, None, yes, Kind::Primary, i.yes.1.clone());
-                        }
-                        a.cut_top(10.0);
-                    }
-                }
-                super::carta::piede(ui, a.cut_top(super::carta::piede_alto(i)), i);
-            }
-            if let Some(t) = &st.timer {
-                row(ui, a.cut_top(ROW), g::TIMER, word(t), &left(t), false, Act::Open(What::Assist(Assist::Timer)));
-            }
-            if let Some(n) = super::idea::noticed(st, idea.as_ref()) {
-                let edge = a.cut_top(EDGE);
-                ui.p.fill(rect(edge.x, edge.y + 8.0, edge.w, 1.0), 0.0, c.line);
-                let act = Act::Open(What::Assist(Assist::Screen));
-                match &n.bars {
-                    Some(two) => compare(ui, a.cut_top(2.0 * BAR), two, &n, act),
-                    // It has air of its own.
-                    None => row(ui, a.cut_top(LINE - 8.0).offset(0.0, -4.0), g::SCREEN, &n.words, &n.value, false, act),
-                }
-            }
-            if !st.told.is_empty() {
-                group(ui, &mut a, due("Ultime cose che ti ho detto", "The last things I told you"));
-            }
-            for (i, t) in st.told.iter().enumerate() {
-                let at = Date::of(t.at);
-                let when = match st.today().days() - at.days() {
-                    0 => st.clock(minutes(t.at)),
-                    1 => due("ieri", "yesterday").into(),
-                    _ => smooth_core::i18n::weekday_short(at.weekday()).to_string(),
-                };
-                row(ui, a.cut_top(LINE), t.glyph, &t.title, &when, false, Act::Why(i));
-                if st.why != Some(i) {
-                    continue;
-                }
-                let mut r = a.cut_top(why_height(ui.p.shared(), t));
-                r.h -= 4.0;
-                ui.p.fill(r, 10.0, c.well);
-                let mut r = r.inset(10.0, 8.0);
-                if let Some((label, _)) = &t.stop {
-                    let b = r.cut_bottom(28.0);
-                    ui.text(label, b, 12.0, 400, c.accent);
-                    ui.spot(b.inset(-4.0, 0.0), label, 8.0, Act::Quiet(i));
-                }
-                ui.para(&t.why, r, 12.0, c.text);
-            }
-            if !st.comp.mem.memo.is_empty() {
-                let n = st.comp.mem.memo.len();
-                let words = if n == 1 { due("Un promemoria aspetta", "One reminder waits").into() } else { due("{} promemoria aspettano", "{} reminders wait").replace("{}", &n.to_string()) };
-                row(ui, a.cut_top(LINE), g::BELL, &words, due("Togli", "Remove"), false, Act::Comp(crate::compagno::Cosa::Togli(false)));
-            }
-            super::carta::campo(ui, a.cut_top(super::carta::CAMPO));
-        }
-        Assist::Timer => {
-            let Some(t) = &st.timer else { return };
-            let end = st.clock(minutes(st.now + t.left().as_secs() as i64));
-            let ends = if t.paused.is_some() { String::new() } else { format!("{} {end}", due("Finisce alle", "Ends at")) };
-            let s = page(ui, &mut a, word(t), &ends);
-            sign(ui, s, if t.focus { g::FOCUS } else { g::TIMER }, false);
-            ui.text(&left(t), a.cut_top(42.0), 32.0, 400, c.text);
-            bar(ui, a.cut_top(8.0), t.left().as_secs_f32() / t.total.max(1) as f32, false, &c);
-            a.cut_top(16.0);
-            let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
-            for ((glyph, label, kind, act), r) in
-                [(Some(gl), l, Kind::Primary, Act::TimerPause), (None, "+5 min", Kind::Normal, Act::TimerMore(300)), (None, due("Ferma", "Stop"), Kind::Normal, Act::TimerStop)].into_iter().zip(a.cut_top(BUTTON).columns(3, 8.0))
-            {
-                ui.slim(r, glyph, label, kind, act);
+        Assist::Rest if dialogo(st) => super::risposte::draw(ui),
+        t => {
+            let i = foglio(st, t);
+            pagina(ui, &i, fondo(Some(t), &i));
+            if let (Assist::Note, Some(n)) = (t, &st.reading) {
+                capo(ui, n);
             }
         }
-        Assist::Volume => {
-            let out = st.sound.devices.iter().find(|d| d.id == st.sound.device).map_or("", |d| d.name.as_str());
-            let s = page(ui, &mut a, tr("Volume"), out);
-            sign(ui, s, volume_glyph(st), false);
-            ui.spot(s, if st.sound.muted { tr("Unmute") } else { tr("Mute") }, 19.0, Act::Mute).role = Role::Toggle(st.sound.muted);
-            knob(ui, a.cut_top(27.0), if st.sound.muted { 0.0 } else { st.sound.volume }, tr("Volume"), Slide::Volume);
-            a.cut_top(10.0);
-            for s in st.sound.sessions.iter().take(5) {
-                let mut r = a.cut_top(40.0);
-                let name = if s.exe.is_empty() { "Windows".to_string() } else { st.app_name(&s.exe) };
-                let i = r.cut_left(24.0).center(24.0, 24.0);
-                if s.exe.is_empty() {
-                    ui.p.icon(g::SPEAKER, i, 16.0, c.dim);
-                } else {
-                    ui.picture(&IconRef::App(s.exe.clone()), i);
-                }
-                ui.spot(i.inset(-3.0, -3.0), &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }), 9.0, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
-                r.cut_left(10.0);
-                ui.text(&name, r.cut_left(82.0), 12.0, 400, if s.muted { c.faint } else { c.text });
-                r.cut_left(8.0);
-                knob(ui, rect(r.x, r.cy() - 13.5, r.w, 27.0), if s.muted { 0.0 } else { s.volume }, &name, Slide::App(s.exe.clone()));
+    }
+}
+pub fn shot(ui: &mut Ui) {
+    if ui.st.shot.is_some() {
+        pagina(ui, &schermata(), Fondo::Schermata);
+    }
+}
+fn pagina(ui: &mut Ui, i: &Idea, f: Fondo) {
+    let (st, c) = (ui.st, ui.c);
+    mark(ui, rect(0.0, 0.0, W, SEA_H), i.mood);
+    if !i.sopra.is_empty() {
+        ui.text(i.sopra, rect(PAD, 10.0, 160.0, 22.0), 14.0, 400, if i.mood == Mood::Novita { INCHIOSTRO } else { Color::WHITE });
+    }
+    let mut a = ui.p.area().inset(PAD, PAD);
+    a.cut_top(SEA_H + SOTTO - PAD);
+    let r = a.cut_top(titolo_alto(ui.p.shared(), i));
+    if i.number {
+        ui.text(&i.title, r, 36.0, 400, c.text);
+    } else {
+        ui.p.clip(rect(r.x, r.y, r.w, r.h + 4.0));
+        ui.para(&i.title, rect(r.x, r.y, r.w, r.h + 4.0), 20.0, c.text);
+        ui.p.unclip();
+    }
+    if !i.sub.is_empty() {
+        ui.text(&i.sub, a.cut_top(21.0).offset(0.0, 1.0), 13.0, 400, c.dim);
+    }
+    let h = mezzo_alto(st, ui.p.shared(), i);
+    mezzo(ui, a.cut_top(h), i);
+    a.cut_top(TASTI - BUTTON);
+    let mut r = a.cut_top(BUTTON);
+    match f {
+        Fondo::Niente => {}
+        Fondo::Domanda => parla_scrivi(ui, r, false),
+        Fondo::Uno => {
+            let (no, less) = i.no.clone().unwrap_or((due("Non ora", "Not now"), Act::NotNow(i.id.clone())));
+            if !no.is_empty() {
+                let q = r.cut_right(NO);
+                r.cut_right(8.0);
+                tasto(ui, q, None, no, Kind::Quiet, less);
+            }
+            tasto(ui, r, None, i.yes.0, Kind::Primary, i.yes.1.clone());
+        }
+        Fondo::Timer => {
+            let ferma = st.timer.as_ref().is_some_and(|t| t.paused.is_some());
+            for ((label, kind, act), r) in [(if ferma { tr("Resume") } else { tr("Pause") }, Kind::Primary, Act::TimerPause), ("+5 min", Kind::Normal, Act::TimerMore(300)), (due("Ferma", "Stop"), Kind::Normal, Act::TimerStop)].into_iter().zip(r.columns(3, 8.0)) {
+                tasto(ui, r, None, label, kind, act);
             }
         }
-        Assist::Next => {
-            let s = page(ui, &mut a, tr("Today"), &smooth_core::i18n::long_date(st.today()));
-            sign(ui, s, g::CALENDAR, false);
-            let list = ahead(st);
-            if list.is_empty() {
-                ui.text(due("Niente altro per oggi", "Nothing else today"), a.cut_top(EVENT), 12.5, 400, c.dim);
+        Fondo::Schermata => {
+            let Some((id, path)) = st.shot.and_then(|s| Some((s.id, st.stash.get(s.id)?.face()?.to_string()))) else { return };
+            for (glyph, nome, act) in [(g::DELETE, tr("Delete"), Act::StashDelete(id)), (g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone()))] {
+                let q = r.cut_right(40.0);
+                r.cut_right(8.0);
+                ui.p.fill(q, 8.0, c.track);
+                ui.p.icon(glyph, q, 17.0, c.text);
+                ui.spot(q, nome, 8.0, act);
             }
-            let first = list.iter().position(|e| e.0 >= st.now - 300);
-            for (i, (start, title, place)) in list.into_iter().enumerate() {
-                let mut r = a.cut_top(EVENT);
-                let on = first == Some(i);
-                let when = if start <= st.today().at(0) { due("oggi", "today").into() } else { st.clock(minutes(start)) };
-                ui.text(&when, r.cut_left(52.0), 12.5, 600, if on { c.accent } else { c.dim });
-                let sub = if on && start - st.now <= 3600 { until(st, start) } else { place };
-                if sub.is_empty() {
-                    ui.text(&title, r, 12.5, if on { 600 } else { 400 }, c.text);
-                } else {
-                    ui.text(&title, rect(r.x, r.y + 3.0, r.w, 18.0), 12.5, if on { 600 } else { 400 }, c.text);
-                    ui.text(&sub, rect(r.x, r.y + 20.0, r.w, 16.0), 11.0, 400, c.dim);
-                }
-            }
-            a.cut_top(12.0);
-            ui.slim(a.cut_top(BUTTON), None, due("Apri calendario", "Open calendar"), Kind::Primary, Act::Open(What::Home));
+            tasto(ui, r, None, due("Modifica", "Draw on it"), Kind::Primary, Act::Edit(path));
         }
-        Assist::Note => {
-            let Some(n) = &st.reading else { return };
-            let s = page(ui, &mut a, if n.title.is_empty() { &n.app } else { &n.title }, &n.app);
-            from_whom(ui, n, s);
-            let h = words_height(ui.p.shared(), &n.body);
-            if h > 0.0 {
-                let r = a.cut_top(h);
-                ui.p.clip(rect(r.x, r.y, r.w, r.h - 14.0));
-                ui.para(&n.body, r, 12.5, c.text);
-                ui.p.unclip();
-            }
-            let two = a.cut_top(BUTTON).columns(2, 8.0);
-            // A downloaded file: what starts something is only shown where it is.
-            if let Some(path) = n.link.as_ref().filter(|_| n.aumid.is_empty()) {
-                if smooth_core::downloads::starts_something(path) {
-                    ui.slim(two[0], None, tr("Close"), Kind::Normal, Act::NoteDismiss(n.id));
-                } else {
-                    ui.slim(two[0], None, tr("Open"), Kind::Primary, Act::Url(path.clone()));
-                }
-                ui.slim(two[1], None, due("Nella cartella", "Show in folder"), Kind::Normal, Act::Reveal(path.clone()));
-                return;
-            }
-            if n.aumid.is_empty() {
-                ui.slim(two[0].inset(0.0, 0.0), None, tr("Close"), Kind::Normal, Act::NoteDismiss(n.id));
-                return;
-            }
-            ui.slim(two[0], None, tr("Open"), Kind::Primary, Act::NoteOpen(n.id));
-            ui.slim(two[1], None, due("Ignora", "Ignore"), Kind::Normal, Act::NoteDismiss(n.id));
-            a.cut_top(8.0);
-            let hush = format!("{} {}", due("Zittisci", "Mute"), n.app);
-            ui.slim(a.cut_top(28.0), None, &hush, Kind::Quiet, Act::Hush(n.aumid.clone()));
-        }
-        Assist::Disk => {
-            let Some((free, total)) = st.disk else { return };
-            let full = st.disk_full();
-            let title = if full { due("Disco quasi pieno", "Disk nearly full") } else { due("Disco", "Disk") };
-            let s = page(ui, &mut a, title, &format!("{} / {}", tr("{} free").replace("{}", &bytes(free)), bytes(total)));
-            sign(ui, s, g::DISK, full);
-            bar(ui, a.cut_top(8.0), 1.0 - free as f32 / total.max(1) as f32, full, &c);
-            a.cut_top(16.0);
-            ui.slim(a.cut_top(BUTTON), None, tr("Free up space"), Kind::Primary, Act::Url("ms-settings:storagesense".into()));
-        }
-        Assist::Screen => super::giornata::draw(ui, a),
     }
 }
 
 /// Who cannot see it hears this about the pill at rest.
 pub fn at_rest(st: &State) -> String {
-    format!("{}, {}", smooth_core::i18n::long_date(Date::of(st.now)), due("tutto tranquillo", "all is quiet"))
+    let c_e = if st.comp.sole { due("ha una cosa per te", "there is something for you") } else { due("tutto tranquillo", "all is quiet") };
+    format!("{}, {c_e}", smooth_core::i18n::long_date(Date::of(st.now)))
 }

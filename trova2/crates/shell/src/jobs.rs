@@ -75,14 +75,22 @@ pub enum Msg {
     Files(Box<Files>),
     Elsewhere(String, Vec<os::everything::Found>, u32),
     Habits(smooth_core::finder::Habits, smooth_core::finder::Habits),
-    Photo(Pixels),
+    /// The photo of Start, if there is one, after this was done with it.
+    Photo(Option<Pixels>, crate::foto::Lavoro),
+    /// This file is not a photo Windows can read, or it could not be kept.
+    PhotoFailed,
     Claude(Option<crate::claude::Use>),
     Comp(crate::compagno::Novita),
+    /// How far something that is being brought in has come.
+    /// Whether the copy of the settings was written, and one that is to be taken back.
+    Copiata(bool),
+    Ripresa(Option<Box<smooth_core::config::Config>>),
+    Aggiunta(crate::aggiunte::Cosa, crate::aggiunte::Arrivo),
     Weather(Option<Weather>),
     /// Whether the picture of the week is in Pictures.
     Saved(bool),
     Towns(Vec<Town>),
-    Events(Vec<Event>),
+    Events(Vec<Event>, Vec<crate::personal::Calendario>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
     Release(crate::update::Answer),
@@ -368,12 +376,31 @@ pub fn start_page(link: &Link) {
         link.send(Msg::Habits(crate::personal::habits("uso.txt"), crate::personal::habits("clic.txt")));
     });
 }
-pub fn photo(link: &Link) {
+pub fn photo(link: &Link, what: crate::foto::Lavoro) {
+    use crate::foto::{Lavoro, LATO};
+    // One at a time: they all read and write the same file.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let link = link.clone();
     thread("photo", move || {
-        if let Ok(p) = os::image::load(&crate::personal::photo().to_string_lossy(), 640) {
-            link.send(Msg::Photo(p));
-        }
+        let what = match what {
+            Lavoro::Scegli => match crate::pick::file() {
+                Some(f) => Lavoro::File(f),
+                None => return,
+            },
+            w => w,
+        };
+        let _one = ONE.lock();
+        let path = crate::personal::photo();
+        let read = || os::image::load(&path.to_string_lossy(), LATO).ok();
+        let p = match &what {
+            Lavoro::File(f) => os::image::load_photo(f, LATO).ok().filter(|p| crate::personal::keep_photo(p, true)),
+            Lavoro::Gira(o) => read().map(|p| p.turned(*o)).filter(|p| crate::personal::keep_photo(p, false)),
+            Lavoro::Togli => {
+                return link.send(if crate::personal::forget_photo() { Msg::Photo(None, what) } else { Msg::PhotoFailed });
+            }
+            _ => return link.send(Msg::Photo(read(), what)),
+        };
+        link.send(if p.is_some() { Msg::Photo(p, what) } else { Msg::PhotoFailed });
     });
 }
 pub fn claude(link: &Link) {
@@ -480,8 +507,9 @@ pub fn towns(link: &Link, name: &str) {
     let link = link.clone();
     thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
 }
+/// `ask`: anew, instead of only painting what is here already in other colours.
 /// Calendars for the weeks that can be seen, and no more; a calendar that cannot be fetched keeps its last copy.
-pub fn calendars(link: &Link, mut urls: Vec<String>, who: crate::personal::Personal) {
+pub fn calendars(link: &Link, mut urls: Vec<String>, who: crate::personal::Personal, chosen: Vec<smooth_core::config::Aspetto>, ask: bool) {
     let link = link.clone();
     thread("calendars", move || {
         urls.extend(crate::personal::links());
@@ -491,21 +519,20 @@ pub fn calendars(link: &Link, mut urls: Vec<String>, who: crate::personal::Perso
         let _ = std::fs::create_dir_all(&dir);
         let mut all = vec![];
         for u in &urls {
-            let copy = dir.join(format!("{:016x}.ics", hash(u)));
-            let text = match os::web::get(u) {
-                Ok(t) if t.contains("BEGIN:VCALENDAR") => {
+            let id = crate::personal::number(u);
+            let copy = dir.join(format!("{id:016x}.ics"));
+            let text = match ask.then(|| os::web::get(u)) {
+                Some(Ok(t)) if t.contains("BEGIN:VCALENDAR") => {
                     let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
                     t
                 }
                 _ => std::fs::read_to_string(&copy).unwrap_or_default(),
             };
-            all.push((ics::name(&text), ics::events(&text, from, to, &to_local)));
+            all.push((id, ics::name(&text), ics::events(&text, from, to, &to_local)));
         }
-        link.send(Msg::Events(who.merge(all)));
+        let (events, calendars) = who.merge(&chosen, all);
+        link.send(Msg::Events(events, calendars));
     });
-}
-fn hash(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
 pub fn github(link: &Link, user: &str) {
     if user.is_empty() || !user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {

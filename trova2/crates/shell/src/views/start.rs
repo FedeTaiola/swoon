@@ -2,6 +2,7 @@
 //! Typing turns the middle into the results. The arrangement is Trova's, what moves it is smooth's.
 use super::trova::*;
 use crate::search::{folder_of, GROUPS};
+use crate::aggiunte::{Arrivo, Cosa};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::date::{minutes, Date};
@@ -12,7 +13,7 @@ use smooth_core::{rect, Rect};
 const MARGIN: f32 = 16.0;
 const SIDE: f32 = 54.0;
 const MIDDLE: (f32, f32) = (688.0, 352.0);
-const COVER: f32 = 184.0;
+const COVER: f32 = smooth_core::foto::CARD_H;
 const BAR: f32 = 42.0;
 const COLS: usize = 6;
 const TILE: f32 = 82.0;
@@ -59,6 +60,17 @@ pub fn draw(ui: &mut Ui) {
     }
     let mut foot = a.cut_bottom(BAR);
     a.cut_bottom(12.0);
+    let sceglie = st.vetrina.is_some() && !searching(st) && !st.all_apps;
+    if sceglie {
+        super::schede::piede(ui, foot);
+    } else {
+        search_row(ui, &mut foot);
+    }
+    contents(ui, a);
+}
+fn search_row(ui: &mut Ui, foot: &mut Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let mut foot = *foot;
     let power = foot.cut_right(88.0);
     ui.p.fill(power, CARD, c.card);
     // Behind a menu, so that no single click turns the computer off.
@@ -66,9 +78,11 @@ pub fn draw(ui: &mut Ui) {
     foot.cut_right(6.0);
     let set = foot.cut_right(BAR);
     ui.p.fill(set, CARD, c.card);
-    ui.icon_button(set, g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())).tip = Some(tr("Windows settings").into());
+    let nome = due("Impostazioni di Swoon", "Settings of Swoon");
+    ui.icon_button(set, g::SETTINGS, nome, Act::Open(What::Settings(Page::General))).tip = Some(nome.into());
     foot.cut_right(8.0);
     let f = &st.finder;
+    let parte = searching(st) && !st.cfg.search.partly && st.aggiunte[Cosa::Everything as usize] != Arrivo::Pronta;
     let state = if st.dialog != 0 && !searching(st) {
         due("Scegli una cartella: Salva/Apri ci va", "Choose a folder: Save/Open goes there").to_string()
     } else if f.silent && searching(st) {
@@ -78,10 +92,24 @@ pub fn draw(ui: &mut Ui) {
     } else {
         String::new()
     };
+    let whole = foot;
     ui.field(foot, Field::Search, due("Cerca app, file e cartelle", "Search apps, files and folders"), Some(g::SEARCH), 14.0);
-    if !state.is_empty() {
+    if parte {
+        let t = match &st.aggiunte[Cosa::Everything as usize] {
+            a if a.lavora() => super::welcome::stato(a),
+            _ => due("Vedo solo una parte dei file", "I see only some of the files").into(),
+        };
+        let w = ui.p.measure(&t, 12.0, 400) + 24.0;
+        let r = rect(whole.right() - w - 10.0, whole.cy() - 15.0, w, 30.0);
+        ui.p.fill(r, 9.0, c.card);
+        ui.center(&t, r, 12.0, 400, if c.dark { ALBICOCCA } else { c.text });
+        ui.spot(r, &t, 9.0, Act::Spiega);
+    } else if !state.is_empty() {
         ui.right(&state, foot.inset(16.0, 0.0), 11.0, 400, c.dim);
     }
+}
+fn contents(ui: &mut Ui, mut a: Rect) {
+    let st = ui.st;
     if searching(st) {
         results(ui, a);
     } else if st.all_apps {
@@ -93,12 +121,14 @@ pub fn draw(ui: &mut Ui) {
         let h = apps(st).iter().map(|(_, v)| 32.0 + v.len().div_ceil(COLS) as f32 * TILE + 8.0).sum();
         ui.out.body = Some((a, h));
     } else {
-        cover(ui, a.cut_top(COVER));
+        let r = a.cut_top(COVER);
+        if st.vetrina.is_some() {
+            super::schede::galleria(ui, r);
+        } else {
+            cover(ui, r);
+        }
         a.cut_top(12.0);
-        let half = (a.w - 10.0) / 2.0;
-        tube(ui, a.cut_left(half));
-        a.cut_left(10.0);
-        claude(ui, a);
+        super::schede::fila(ui, a);
     }
 }
 /// How high the column of letters is.
@@ -126,13 +156,14 @@ pub fn letter_y(st: &State, first: usize) -> f32 {
     let above: f32 = all.iter().take(all.len().saturating_sub(1)).map(|(_, v)| 32.0 + v.len().div_ceil(COLS) as f32 * TILE + 8.0).sum();
     above + 32.0 + (first / COLS) as f32 * TILE
 }
-fn app_icon(st: &State, id: &str) -> IconRef {
+pub fn app_icon(st: &State, id: &str) -> IconRef {
     IconRef::App(st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str()).into())
 }
 
 // The first page.
 
-fn cover(ui: &mut Ui, r: Rect) {
+/// The card with name and photo; the settings show the same one, to frame the photo on it.
+pub fn cover(ui: &mut Ui, r: Rect) {
     let st = ui.st;
     let h = minutes(st.now) / 60;
     let (a, b) = match h {
@@ -146,7 +177,7 @@ fn cover(ui: &mut Ui, r: Rect) {
     ui.p.fill_slant(r, CARD, a, b);
     ui.p.inside(r.inset(1.0, 1.0), CARD - 1.0, || {
         // Rings in water that spread from behind the photo, a ribbon and two waves.
-        let (x, y) = (r.x + 578.0, r.y + 118.0);
+        let (x, y) = (r.right() - 110.0, r.y + crate::foto::rings(st));
         for q in [330.0, 250.0, 178.0, 114.0] {
             ui.p.circle(x, y, q, WHITE.alpha(0.055));
             ui.p.ring(x, y, q, 1.0, 1.0, WHITE.alpha(0.17), WHITE.alpha(0.17));
@@ -157,15 +188,7 @@ fn cover(ui: &mut Ui, r: Rect) {
         ui.p.vector("M0 60C140 110 240 10 380 44C520 80 620 10 720 30L720 120L0 120Z", at(116.0), None, WHITE.alpha(0.13));
     });
     ui.p.stroke(r.inset(0.5, 0.5), CARD - 0.5, 1.0, WHITE.alpha(0.16));
-    if let Some(p) = &st.photo {
-        // It stands on the lower edge and reaches out of the card, up to the rim of the glass.
-        // Closer than it would fit: what is below the edge is cut off.
-        let h = ((r.h + 12.0) * 1.85).min(280.0 * p.h as f32 / p.w as f32);
-        let w = p.w as f32 * h / p.h as f32;
-        ui.p.clip(rect(r.x, r.y - 12.0, r.w, r.h + 12.0));
-        ui.p.image_fit(p, rect(r.right() - w - 16.0, (r.y - 12.0).max(r.bottom() - h), w, h), 1.0);
-        ui.p.unclip();
-    }
+    crate::foto::draw(ui, r);
     ui.text(&hello, rect(r.x + 26.0, r.y + 32.0, 300.0, 24.0), 17.0, 400, WHITE);
     let name = st.name();
     let w = ui.p.measure(name, 72.0, 400).max(1.0);
@@ -173,96 +196,10 @@ fn cover(ui: &mut Ui, r: Rect) {
     ui.text(name, rect(r.x + 21.0, r.y + 58.0, 360.0, 84.0), size, 400, WHITE);
 }
 
-fn tube(ui: &mut Ui, r: Rect) {
-    let c = ui.c;
-    card(ui, r);
-    let mut a = r.inset(10.0, 10.0);
-    let mut top = a.cut_top(40.0);
-    ui.p.fill(top, 11.0, c.card);
-    top.cut_left(12.0);
-    let logo = top.cut_left(28.0).center(28.0, 20.0);
-    ui.p.fill(logo, 6.0, rgb(0xff0033));
-    ui.p.vector("M0 0L9 5L0 10Z", (logo.cx() - 4.0, logo.cy() - 5.0), None, WHITE);
-    top.cut_left(10.0);
-    let find = due("Cerca su YouTube", "Search YouTube");
-    ui.icon_button(top.cut_right(38.0).center(32.0, 32.0), g::SEARCH, find, Act::Submit(Field::Tube));
-    ui.spot(top, find, 9.0, Act::Field(Field::Tube)).role = Role::Field;
-    ui.edit(top, Field::Tube, find, 13.0);
-    a.cut_top(8.0);
-    let places = [
-        (g::HOME, "Home", "https://www.youtube.com/"),
-        ('\u{E8EA}', "Shorts", "https://www.youtube.com/shorts"),
-        ('\u{E8F1}', due("Iscrizioni", "Subscriptions"), "https://www.youtube.com/feed/subscriptions"),
-        ('\u{E9D2}', "Studio", "https://studio.youtube.com/"),
-    ];
-    for (q, (glyph, name, url)) in a.columns(4, 6.0).into_iter().zip(places) {
-        ui.p.fill(q, 11.0, c.track);
-        ui.p.icon(glyph, rect(q.x, q.cy() - 24.0, q.w, 24.0), 18.0, c.text);
-        ui.center(name, rect(q.x, q.cy() + 5.0, q.w, 18.0), 11.0, 400, c.text);
-        ui.spot(q, &format!("YouTube {name}"), 11.0, Act::Url(url.into()));
-    }
-}
-
-fn claude(ui: &mut Ui, r: Rect) {
-    let (st, c) = (ui.st, ui.c);
-    card(ui, r);
-    let mut a = r.inset(16.0, 9.0);
-    let mut head = a.cut_top(28.0);
-    let app = st.apps.iter().find(|a| a.name == "Claude").map(|a| a.id.clone());
-    let u = st.claude.clone().unwrap_or_default();
-    let note = if !st.claude_there {
-        due("Claude Code non installato", "Claude Code is not installed").to_string()
-    } else if st.asking_claude {
-        due("aggiorno…", "updating…").into()
-    } else if u.read > 0 {
-        super::home::ago(st, u.read)
-    } else {
-        String::new()
-    };
-    let w = ui.p.measure(&note, 11.0, 400) + 2.0;
-    ui.right(&note, head.cut_right(w), 11.0, 400, c.dim);
-    if let Some(id) = app {
-        ui.spot(rect(head.x - 6.0, head.y, 96.0, head.h), due("Apri Claude", "Open Claude"), 9.0, Act::Launch(id.clone()));
-        ui.picture(&app_icon(st, &id), head.cut_left(22.0).center(22.0, 22.0));
-        head.cut_left(9.0);
-    }
-    ui.text("Claude", head, 14.0, 400, c.text);
-    for (name, v) in [(due("Ultime 5 ore", "Last 5 hours"), u.hours), (due("Settimana", "Week"), u.week)] {
-        a.cut_top(5.0);
-        let mut line = a.cut_top(23.0);
-        // What was over by now has started again from nothing.
-        let v = v.map(|(used, end)| if end.is_some_and(|e| e < st.now) { (0, None) } else { (used, end) });
-        let much = v.map_or("–".into(), |v| format!("{}%", v.0));
-        ui.right(&much, line.cut_right(56.0), 17.0, 400, c.text);
-        let nw = ui.p.measure(name, 12.5, 400) + 10.0;
-        ui.text(name, line.cut_left(nw), 12.5, 400, c.text);
-        if let Some(e) = v.and_then(|v| v.1) {
-            let d = Date::of(e);
-            let day = match d.days() - st.today().days() {
-                0 => due("alle", "at").to_string(),
-                1 => due("domani alle", "tomorrow at").into(),
-                _ => format!("{} {} {},", smooth_core::i18n::weekday_short(d.weekday()).trim_end_matches('.'), d.d, smooth_core::i18n::month(d.m).to_lowercase().chars().take(3).collect::<String>()),
-            };
-            ui.text(&format!("{} {day} {}", due("riparte", "starts again"), st.clock(minutes(e))), line, 11.0, 400, c.dim);
-        }
-        let bar = a.cut_top(7.0);
-        ui.p.fill(bar, 3.5, c.track);
-        if let Some((used, _)) = v.filter(|v| v.0 > 0) {
-            ui.p.fill(rect(bar.x, bar.y, (bar.w * used.min(100) as f32 / 100.0).max(7.0), bar.h), 3.5, if used >= 80 { FIAMMA } else { c.accent });
-        }
-    }
-    if let Some(d) = st.who.renewal.filter(|_| a.h >= 24.0) {
-        let d = crate::claude::renewal(d, st.today());
-        let line = a.cut_bottom(22.0);
-        ui.text(due("Rinnovo abbonamento", "Renewal"), line, 12.5, 400, c.text);
-        ui.right(&format!("{} {}", d.d, smooth_core::i18n::month(d.m).to_lowercase()), line, 12.5, 400, c.text);
-    }
-}
-
 // All apps.
 
 /// The most used ones, by time, by clicks and by being opened from here.
-fn most(st: &State) -> Vec<String> {
+pub fn most(st: &State) -> Vec<String> {
     let now = super::bar::utc(st);
     let mut points: std::collections::HashMap<&str, f64> = Default::default();
     let stem = |t: &str| std::path::Path::new(t).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -373,7 +310,38 @@ fn results(ui: &mut Ui, mut a: Rect) {
     }
     ui.out.body = Some((a, rows(st).iter().map(Row::height).sum()));
     card(ui, side);
-    detail(ui, side.inset(12.0, 12.0), c);
+    if st.spiega {
+        manca(ui, side.inset(18.0, 18.0));
+    } else {
+        detail(ui, side.inset(12.0, 12.0), c);
+    }
+}
+/// Why not every file is found, and what would find them.
+fn manca(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let come = &st.aggiunte[Cosa::Everything as usize];
+    let h = ui.para(due("Cerco solo dove guarda Windows", "I search only where Windows looks"), a, 15.0, c.text);
+    a.cut_top(h + 10.0);
+    for t in [
+        due("Di solito Documenti, Immagini e Desktop. Il resto resta fuori.", "Usually Documents, Pictures and Desktop. The rest is left out."),
+        due("Per trovare tutto serve Everything, gratis, di voidtools. Windows chiede il permesso.", "To find it all it takes Everything, free, by voidtools. Windows asks for permission."),
+    ] {
+        let h = ui.para(t, a, 12.5, c.dim);
+        a.cut_top(h + 10.0);
+    }
+    let no = a.cut_bottom(34.0);
+    a.cut_bottom(6.0);
+    let si = a.cut_bottom(38.0);
+    match come {
+        x if x.lavora() || *x == Arrivo::Pronta => ui.center(&super::welcome::stato(x), si, 13.0, 600, c.text),
+        x => {
+            if let Arrivo::Guasto(e) = x {
+                ui.center(e, a.cut_bottom(24.0), 12.0, 400, c.bad);
+            }
+            ui.button(si, None, due("Installa Everything", "Install Everything"), Kind::Primary, Act::Aggiungi(Cosa::Everything));
+            ui.button(no, None, due("Va bene così", "Fine as it is"), Kind::Quiet, Act::BastaCosi);
+        }
+    }
 }
 enum Row {
     Head(usize, bool),

@@ -1,6 +1,6 @@
 //! Joins the dots: battery, weather, calendar and Windows each know a part, and only together they are news. Every rule
 //! says which two it has put together. Where a part is missing nothing is said.
-use super::carta::Piede;
+use super::carta::Mezzo;
 use super::idea::Idea;
 use super::trova::due;
 use crate::compagno::Cosa;
@@ -13,18 +13,12 @@ use smooth_core::i18n::span;
 const HOUR: i64 = 3600;
 
 pub fn puntino(st: &State) -> Option<Idea> {
-    [presa, pioggia, riavvio].into_iter().filter_map(|f| f(st)).find(|i| st.cfg.alerts.not_now.get(&i.id) != Some(&st.today()))
+    [presa, pioggia].into_iter().filter_map(|f| f(st)).find(|i| st.cfg.alerts.not_now.get(&i.id) != Some(&st.today()))
 }
 /// What begins today from now on and has a time: start, end, title, place.
 fn prossimi(st: &State) -> impl Iterator<Item = (i64, i64, String, String)> {
     let now = st.now;
     st.agenda(st.today()).into_iter().filter(move |e| e.0 >= now - 600 && minutes(e.0) != 0).map(|e| (e.0, e.1, e.2, e.3))
-}
-fn tra(st: &State, start: i64) -> String {
-    match (start - st.now + 59) / 60 {
-        m if m > 0 => due("Tra {}", "In {}").replace("{}", &span(m * 60)),
-        _ => due("Adesso", "Now").into(),
-    }
 }
 /// The battery, by what Windows expects of it, is empty before the next thing in the calendar ends.
 fn presa(st: &State) -> Option<Idea> {
@@ -38,13 +32,11 @@ fn presa(st: &State) -> Option<Idea> {
     }
     Some(Idea {
         id: format!("presa{start}"),
-        title: span(resta * 60),
-        sub: due("di batteria, e {} dura {n}", "of battery, and {} takes {n}").replace("{}", &title).replace("{n}", &span(dura * 60)),
-        number: true,
+        title: due("Porta il caricatore", "Take the charger").into(),
+        mezzo: Mezzo::Due([(due("Batteria", "Battery").into(), resta, span(resta * 60)), (title.clone(), dura, span(dura * 60))]),
         // In time to do something about it, and not at once.
-        yes: (due("Ricordami la presa", "Remind me to plug in"), Act::Comp(Cosa::Presa((start - 20 * 60).max(st.now + 5 * 60), title))),
-        piede: Piede::Perche([(g::BATTERY[(b.percent / 10).min(10) as usize], due("batteria", "battery")), (g::CALENDAR, due("calendario", "calendar"))]),
-        forte: Some((g::BATTERY[2], due("Windows stima meno batteria di quanto dura l'impegno nel calendario.", "Windows expects less battery than the event in the calendar takes.").into())),
+        yes: (due("Ricordamelo", "Remind me"), Act::Comp(Cosa::Presa((start - 20 * 60).max(st.now + 5 * 60), title))),
+        segno: Some(g::BATTERY[2]),
         ..Default::default()
     })
 }
@@ -69,32 +61,16 @@ fn pioggia(st: &State) -> Option<Idea> {
         (va && via && start - inizia <= 2 * HOUR && start - st.now <= 5 * HOUR).then_some((inizia, start, title))
     })?;
     let id = format!("pioggia{start}");
+    // Its sign is drawn, see `assist::ombrello`.
     Some(Idea {
-        title: st.clock(minutes(inizia)),
-        sub: due("inizia a piovere. Alle {t} hai {}", "it starts to rain. At {t} there is {}").replace("{t}", &st.clock(minutes(start))).replace("{}", &title),
-        number: true,
+        title: due("Prendi l'ombrello", "Take the umbrella").into(),
+        mezzo: Mezzo::Ore([(st.clock(minutes(inizia)), due("Inizia a piovere", "It starts to rain").into()), (st.clock(minutes(start)), due("Esci per {}", "Leave for {}").replace("{}", &title))]),
         yes: (due("Va bene", "All right"), Act::NotNow(id.clone())),
         no: Some(("", Act::None)),
-        piede: Piede::Perche([(g::CALENDAR, due("calendario", "calendar")), (g::CLOUD, due("meteo", "weather"))]),
-        forte: Some((g::CLOUD, due("Il meteo dà pioggia poco prima di un impegno nel calendario.", "The forecast has rain shortly before an event in the calendar.").into())),
         id,
         ..Default::default()
     })
 }
-/// Windows waits to start again, and something is about to begin.
-fn riavvio(st: &State) -> Option<Idea> {
-    let (start, _, title, _) = prossimi(st).next().filter(|e| st.comp.riavvio && e.0 > st.now && e.0 - st.now <= 3 * HOUR)?;
-    Some(Idea {
-        id: format!("riavvio{start}"),
-        title: due("Windows vuole riavviarsi", "Windows wants to restart").into(),
-        sub: due("{t} hai {}", "{t} there is {}").replace("{t}", &tra(st, start)).replace("{}", &title),
-        yes: (due("Scegli quando", "Choose when"), Act::Url("ms-settings:windowsupdate-restartoptions".into())),
-        piede: Piede::Perche([(g::RESTART, "Windows"), (g::CALENDAR, due("calendario", "calendar"))]),
-        forte: Some((g::RESTART, due("Un aggiornamento aspetta il riavvio e c'è un impegno vicino.", "An update waits for a restart and something is about to begin.").into())),
-        ..Default::default()
-    })
-}
-
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -114,8 +90,12 @@ pub mod tests {
         let start = st.now + tra_min * 60;
         st.events = vec![Event { title: "Lezione".into(), place: place.into(), start, end: start + dura * 60, ..Default::default() }];
     }
-    fn dice(st: &State) -> Option<(String, String)> {
-        puntino(st).map(|i| (i.title, i.sub))
+    fn dice(st: &State) -> Option<String> {
+        puntino(st).map(|i| match i.mezzo {
+            Mezzo::Due([a, b]) => format!("{}: {} {}, {} {}", i.title, a.0, a.2, b.0, b.2),
+            Mezzo::Ore([a, b]) => format!("{}: {} {}, {} {}", i.title, a.0, a.1, b.0, b.1),
+            _ => i.title,
+        })
     }
     #[test]
     fn la_batteria_non_basta_per_la_lezione() {
@@ -124,7 +104,11 @@ pub mod tests {
         let b = Battery { percent: 30, charging: false, plugged: false, saver: false, minutes: Some(50) };
         assert!(dice(&st).is_none(), "no battery");
         st.battery = Some(b);
-        assert_eq!(dice(&st), Some(("50m".into(), "of battery, and Lezione takes 2h".into())));
+        assert_eq!(dice(&st).as_deref(), Some("Take the charger: Battery 50m, Lezione 2h"));
+        let id = puntino(&st).unwrap().id;
+        st.cfg.alerts.not_now.insert(id, st.today());
+        assert!(dice(&st).is_none(), "put off");
+        st.cfg.alerts.not_now.clear();
         for giusta in [Battery { plugged: true, ..b }, Battery { minutes: None, ..b }, Battery { minutes: Some(121), ..b }] {
             st.battery = Some(giusta);
             assert!(dice(&st).is_none(), "{giusta:?}");
@@ -143,7 +127,7 @@ pub mod tests {
         let tempo = |hours| Weather { temp: 8.0, feels: 8.0, wind: 0.0, humidity: 0.0, sky: Sky::Cloudy, day: true, hours, days: vec![], week: vec![], uv: None, air: None, sun: vec![], place: String::new() };
         assert!(dice(&st).is_none(), "no weather");
         st.weather = Some(tempo(ore(&[17, 18])));
-        assert_eq!(dice(&st), Some(("17:00".into(), "it starts to rain. At 18:00 there is Lezione".into())));
+        assert_eq!(dice(&st).as_deref(), Some("Take the umbrella: 17:00 It starts to rain, 18:00 Leave for Lezione"));
         for altre in [&[][..], &[19], &[16, 17, 18]] {
             st.weather = Some(tempo(ore(altre)));
             assert!(dice(&st).is_none(), "{altre:?}");
@@ -156,19 +140,5 @@ pub mod tests {
         evento(&mut st, 91, 60, "Palestra");
         st.now += 4 * HOUR;
         assert!(dice(&st).is_none(), "an old forecast");
-    }
-    #[test]
-    fn windows_vuole_riavviarsi_prima_di_una_riunione() {
-        let mut st = alle(9, 0);
-        evento(&mut st, 40, 30, "");
-        assert!(dice(&st).is_none());
-        st.comp.riavvio = true;
-        assert_eq!(dice(&st), Some(("Windows wants to restart".into(), "In 40m there is Lezione".into())));
-        let i = puntino(&st).unwrap();
-        st.cfg.alerts.not_now.insert(i.id, st.today());
-        assert!(dice(&st).is_none(), "put off");
-        st.cfg.alerts.not_now.clear();
-        st.events.clear();
-        assert!(dice(&st).is_none(), "nothing near");
     }
 }

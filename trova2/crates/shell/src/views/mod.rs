@@ -15,6 +15,8 @@ pub mod quick;
 pub mod figure;
 pub mod risposte;
 pub mod saluti;
+pub mod aiuto;
+pub mod schede;
 pub mod speed;
 pub mod sapevi;
 pub mod settings;
@@ -161,7 +163,6 @@ pub fn key(st: &State, w: &What) -> Key {
     let (shell, content) = match w {
         What::Island(I::Pill) => (
             match st.pill() {
-                Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
                 p => format!("{p:?}"),
@@ -175,16 +176,20 @@ pub fn key(st: &State, w: &What) -> Key {
         ),
         // Another thing to say is another page: the words melt into each other.
         What::Assist(t) => match assist::topic(st, *t) {
+            Assist::Rest if risposte::scrive(st) && st.comp.voce.is_none() => ("assistScrivi".into(), String::new()),
             Assist::Rest => match st.comp.voce.as_ref().map(|v| v.fase) {
                 Some(crate::voce::Fase::Guasto(g)) => (format!("assistRest{g:?}"), String::new()),
                 Some(_) => ("assistRestvoce".into(), String::new()),
-                None => (format!("assistRest{}", idea::current(st).map_or(String::new(), |i| i.id)), String::new()),
+                None => {
+                    let id = st.comp.carta.as_ref().map(|c| c.id.clone()).or_else(|| idea::idea(st).map(|i| i.id));
+                    (format!("assistRest{}{:?}", id.unwrap_or_default(), st.comp.aperta), String::new())
+                }
             },
             t => (format!("assist{t:?}"), String::new()),
         },
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
-        What::Start => (format!("start{}{}", start::searching(st), st.all_apps), String::new()),
+        What::Start => (format!("start{}{}{}{:?}", start::searching(st), st.all_apps, st.vetrina.is_some(), schede::scelte(st)), st.spiega.to_string()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         // Here the sizes change under the finger.
@@ -208,7 +213,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
             (w, h.min(ctx.h - 90.0))
         }
         What::Clips => clips::size(ctx),
-        What::Shot => clips::shot_size(st),
+        What::Shot => assist::shot_size(st, sh),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(_) => quick::size(st, ctx),
@@ -268,7 +273,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Code => bar::code(ui),
         What::Assist(t) => assist::draw(ui, *t),
         What::Clips => clips::draw(ui),
-        What::Shot => clips::shot(ui),
+        What::Shot => assist::shot(ui),
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
@@ -296,8 +301,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
-        What::Assist(_) if ui.st.comp.voce.is_none() => figure::body(ui),
-        What::Assist(_) => voce::body(ui),
+        What::Assist(_) => figure::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }

@@ -29,10 +29,21 @@ thread_local!(static GOT: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) 
 fn there() -> Option<HWND> {
     unsafe { FindWindowW(w!("EVERYTHING_TASKBAR_NOTIFICATION"), None).ok().filter(|h| !h.is_invalid()) }
 }
+fn exe() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default()).join(r"Everything\Everything.exe")
+}
+/// It runs, and can be asked.
+pub fn awake() -> bool {
+    there().is_some()
+}
+/// It runs, from wherever that is, or could be started.
+pub fn installed() -> bool {
+    awake() || exe().exists()
+}
 /// Start it, if it is on this computer and asleep.
 pub fn wake() {
     if there().is_none() {
-        let exe = std::path::PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default()).join(r"Everything\Everything.exe");
+        let exe = exe();
         if exe.exists() {
             let _ = std::process::Command::new(exe).arg("-startup").spawn();
         }

@@ -12,14 +12,29 @@ use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// Blocks, so call it on its own thread.
+/// Blocks, as the others here, so call it on its own thread.
 pub fn file() -> Option<String> {
+    ask(&FileOpenDialog, tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp;*.heic;*.heif;*.avif"), None)
+}
+/// A copy of the settings.
+pub fn copy() -> Option<String> {
+    ask(&FileOpenDialog, "Swoon", w!("*.swoon"), None)
+}
+/// Where to put one, with this name if no other is given.
+pub fn save(name: &str) -> Option<String> {
+    ask(&FileSaveDialog, "Swoon", w!("*.swoon"), Some(name))
+}
+fn ask(kind: &GUID, what: &str, files: PCWSTR, name: Option<&str>) -> Option<String> {
     unsafe {
         CoUninitialize();
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
-        let name = HSTRING::from(tr("Picture"));
-        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp") }]).ok()?;
+        let d: IFileDialog = CoCreateInstance(kind, None, CLSCTX_ALL).ok()?;
+        let what = HSTRING::from(what);
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(what.as_ptr()), pszSpec: files }]).ok()?;
+        if let Some(n) = name {
+            d.SetFileName(&HSTRING::from(n)).ok()?;
+            d.SetDefaultExtension(w!("swoon")).ok()?;
+        }
         d.Show(None).ok()?;
         d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
     }

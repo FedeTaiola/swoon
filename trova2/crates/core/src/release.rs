@@ -124,6 +124,12 @@ pub struct Memory {
     pub told: String,
     /// One that did not start and was taken back.
     pub failed: String,
+    /// One that must not come back by itself: it did not start, or somebody went back from it.
+    pub refused: String,
+    /// The one that ran before this one; its program is kept.
+    pub before: String,
+    /// When GitHub answered last, in local time.
+    pub looked: i64,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
@@ -134,8 +140,14 @@ impl Memory {
     /// Called once at every start: is there something to say about the version now running?
     pub fn begin(&mut self, own: Version) -> Option<News> {
         let was = Version::parse(&std::mem::replace(&mut self.ran, own.to_string()));
+        if let Some(w) = was.filter(|w| *w != own) {
+            self.before = w.to_string();
+        }
         match std::mem::take(&mut self.failed) {
-            f if !f.is_empty() => Some(News::Failed(f)),
+            f if !f.is_empty() => {
+                self.refused = f.clone();
+                Some(News::Failed(f))
+            }
             _ => was.filter(|w| *w < own).map(|_| News::Updated),
         }
     }
@@ -209,9 +221,10 @@ mod tests {
         assert_eq!(m.begin(Version(0, 3, 0)), Some(News::Updated));
         assert_eq!(m.begin(Version(0, 3, 0)), None);
         // Back to an old one by hand.
-        assert_eq!(m.begin(Version(0, 2, 0)), None);
+        assert_eq!((m.begin(Version(0, 2, 0)), m.before.as_str()), (None, "0.3.0"));
         m.failed = "0.3.1".into();
         assert_eq!(m.begin(Version(0, 2, 0)), Some(News::Failed("0.3.1".into())));
+        assert_eq!(m.refused, "0.3.1");
         assert_eq!(m.begin(Version(0, 2, 0)), None);
     }
 }

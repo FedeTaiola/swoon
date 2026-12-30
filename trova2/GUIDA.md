@@ -1,6 +1,6 @@
 # Tutto quello che Swoon sa fare
 
-Scritta leggendo il codice della 1.0.0. Ogni riga è una cosa da provare.
+Scritta leggendo il codice della 1.0.0, aggiornata il 30/12/2026. Ogni riga è una cosa da provare.
 
 ## Scorciatoie
 | Premi | Succede |
@@ -36,10 +36,49 @@ Scritta leggendo il codice della 1.0.0. Ogni riga è una cosa da provare.
 
 **Tutte le app:** passa il mouse sulle lettere a destra, premi o trascina. Oppure frecce su e giù.
 
-## Il companion
-Lo apri con un clic sul sole o con `Win+C`. Sotto c'è «Parla»: premi e di' quello che ti serve. Il mare segue la voce. Una domanda corta parte da sola, un discorso lungo lo rileggi prima. Per scrivere premi la tastierina o comincia a battere: quello che hai già detto resta lì. Oppure tieni premuto `Win+C`, parla e lascia.
+**Se vede solo una parte dei file** lo dice in arancio: un clic spiega perché e installa Everything, che li vede tutti.
 
-La prima volta scarica la voce: 497 MB, una volta sola. Poi capisce anche senza Internet, e quello che dici non esce dal PC finché non chiedi a Claude. Mentre ascolta usa circa 1 GB di memoria; due minuti dopo l'ultima parola lo libera.
+## Le card di Start
+Sono due, e le scegli tu. Impostazioni di Swoon, **Start e ricerca**, «Personalizza»: si apre Start e scegli lì. Oppure cerca «Cambia le card di Start».
+
+| Card | Dentro trovi |
+|---|---|
+| **Le più usate** · **Cartelle** | le app che apri di più; Download, Documenti e le altre |
+| **YouTube** · **Film e serie** · **Google** | la ricerca e le pagine di ognuno |
+| **I tuoi siti** | fino a quattro, scelti da te |
+| **Chiedi** | la tua domanda a ChatGPT, Gemini o Copilot |
+| **Consumi** | quanto resta di Claude o di Codex |
+
+Una può restare vuota. Al primo avvio Swoon sceglie in base a quello che hai.
+
+## La prima volta
+Tre pagine: nome e foto, quanto lo vuoi completo, cosa sostituire. **Essenziale** è solo Swoon; **Consigliato** aggiunge Everything, che chiede un permesso di Windows; **Completo** anche la voce. Il resto si scarica mentre lo usi.
+
+## Il tuo nome e la tua foto
+Si cambiano solo in Impostazioni di Swoon, **Nome e foto**, dove vedi la scheda vera di Start. In Start la foto non si clicca.
+
+| Fai così | Succede |
+|---|---|
+| **Scegli una foto**, o trascina il file nella finestra | la mette; quella del telefono si raddrizza da sola |
+| Trascina la foto | la sposti |
+| Rotella, o «Grandezza» | la ingrandisci, lì dov'è il mouse |
+| **Tondo**, **Riquadro**, **Sagoma** | il taglio; Sagoma è per le foto senza sfondo, che escono dalla scheda |
+| **Gira**, **Specchia**, **Rimetti al centro** | raddrizza |
+| Tasti: frecce, `+`, `-` | sposta e ingrandisce; con `Maiusc` un punto alla volta |
+
+La foto di prima non si perde: resta accanto a quella nuova come `foto-prima.png`, in `%APPDATA%\Trova`.
+
+## Il companion
+È il cerchio nella barra. Senza sole è a riposo; col sole ha una cosa per te, senza fretta. Quando si allarga te la sta già dicendo. [La pagina che lo spiega tutto](https://fedetaiola.github.io/swoon/docs/companion.html).
+
+**Si allarga da solo per sette cose:** un messaggio, un codice, un impegno 15 minuti prima, il caricatore o l'ombrello, il timer, il volume, una schermata. Un clic apre la pagina di quell'avviso; il codice invece si copia subito.
+
+**Col sole** ti aspetta una di queste:
+- **Ieri sera:** «Rimetti tutto» riapre le finestre dell'ultima volta al loro posto.
+- **Novità:** è uscita una versione di Swoon.
+- **Lo sapevi?:** un trucco di questa guida, nel giorno in cui ti serve. «Lo so già» lo toglie.
+
+**A riposo** un clic, o `Win+C`, apre «Cosa vuoi sapere?» con **Parla** e **Scrivi**. Puoi anche tenere premuto `Win+C`, parlare e lasciare.
 
 | Scrivi o di' | Risponde |
 |---|---|
@@ -47,34 +86,14 @@ La prima volta scarica la voce: 497 MB, una volta sola. Poi capisce anche senza 
 | `quanto Chrome questa settimana?`, `quante ore al PC ieri?` | dal tempo di utilizzo |
 | `piove sabato?`, `serve l'ombrello stasera?` | dal meteo |
 | `quanto spazio ho?`, `quanto dura la batteria?`, `quanto Claude mi resta?` | dal PC |
-| `riassumi quello che ho copiato`, o altro | chiede a Claude, ma prima ti mostra che cosa esce dal PC |
+| `100 diviso 4`, `apri Word`, `timer 10 minuti` | lo fa, senza nessuna AI |
+| `perché il cielo è blu?`, o qualunque altra cosa | Claude, se hai Claude Code: da 5 a 15 secondi, cercando sul web se serve |
+| `riassumi quello che ho copiato` | Claude, che riceve quel testo |
 
-Mentre risponde c'è solo la risposta. Porta il mouse sul pannello: in alto compaiono la freccia per tornare indietro e il microfono per chiedere ancora; va bene anche `Esc`, o cominciare a scrivere. Premi un giorno per vedere impegni o pioggia di quel giorno, premi la domanda per correggerla.
-
-**Ricordamelo quando…** Non serve un'ora, basta un momento:
-- `quando apro Word, salva una copia`
-- `quando torno a casa, chiama Marco` (la prima volta ti chiede qual è il Wi-Fi di casa)
-- `quando attacco il caricatore, …` e `quando torno al PC, …`
-- `ricordami di chiamare Marco`, senza momento: ti chiede quando
-
-**Trascinaci un file:**
-| File | Cosa ti propone |
-|---|---|
-| video | renderlo leggero, tenere solo l'audio |
-| foto | renderla leggera; PNG e HEIC diventano JPG |
-| PDF e Word | riassumerlo con Claude, copiare il testo |
-| tutti | metterlo negli Appunti |
-
-L'originale non si tocca: nasce un file nuovo.
-
-**Parla da solo, una cosa per volta:**
-- **Unisce i puntini:** la batteria finisce prima della lezione, piove quando esci, Windows vuole riavviarsi poco prima di un impegno.
-- **Rimetti tutto:** riapre le finestre dell'ultima volta e le rimette al loro posto.
-- **Ciak:** quando apri un programma per registrare controlla microfono, disco e batteria, poi zittisce le notifiche.
-- **Lo sapevi?:** ti insegna una cosa di questa guida, nel giorno in cui ti sarebbe servita.
-- **Codici, schermate, scaricamenti finiti, timer e impegni** passano dalla sua pillola.
-
-**Non ora** la mette via fino a domani.
+- **Il discorso continua:** le tue domande restano a destra. Un clic riapre quella risposta. Finisce quando chiudi.
+- **Non hai Claude Code?** In Impostazioni, **Assistente**, scegli Duck.ai, ChatGPT, Gemini, Copilot o Claude: si aprono nel browser.
+- **La voce:** la prima volta scarica 497 MB. Poi capisce anche senza Internet e quello che dici non esce dal PC. Mentre ascolta usa circa 1 GB di memoria; due minuti dopo l'ultima parola lo libera.
+- **Non ora** mette via l'avviso.
 
 **Tempo di utilizzo:** la giornata è un'onda. Muovi il sole col mouse o con le frecce per vedere ogni ora. «La settimana» si salva come immagine.
 
@@ -122,5 +141,11 @@ Un clic apre una card, un altro la chiude.
 
 ## Da accendere nelle impostazioni
 - `Alt+Tab` di Swoon: finestre dal vivo, e scrivi per cercarne una.
-- Musica nella pillola del companion.
 - Rotella premuta su un'app che la chiude, invece di aprirne un'altra.
+
+## Aiuto, calendari e aggiornamenti
+- **Impostazioni, Aiuto:** scrivi cosa vuoi fare e ti porta lì. Dice anche cosa c'è, cosa manca e quali permessi di Windows sono spenti.
+- **Salva una copia:** un file con impostazioni, nome e foto. Gli indirizzi dei calendari non ci entrano, perché sono segreti.
+- **Rimetti come all'inizio:** prima salva una copia da solo, e puoi annullare. Nome, foto e calendari restano.
+- **Calendari** (Meteo e calendari): colore, «Miei» o «Di altri»; per l'ordine prendi una riga dai puntini a sinistra e trascinala.
+- **Aggiornamenti** (Info): da soli, avvisami o mai. «Torna alla versione di prima» rimette quella vecchia.

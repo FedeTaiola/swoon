@@ -20,6 +20,33 @@ impl std::fmt::Debug for Pixels {
 }
 
 impl Pixels {
+    /// As the camera meant it: `o` is the number EXIF gives to an orientation, 6 a quarter turn to the right.
+    pub fn turned(&self, o: u16) -> Pixels {
+        let (w, h) = (self.w as usize, self.h as usize);
+        let (nw, nh) = if (5..=8).contains(&o) { (h, w) } else { (w, h) };
+        let mut out = Vec::with_capacity(self.bgra.len());
+        for y in 0..nh {
+            for x in 0..nw {
+                let (sx, sy) = match o {
+                    2 => (w - 1 - x, y),
+                    3 => (w - 1 - x, h - 1 - y),
+                    4 => (x, h - 1 - y),
+                    5 => (y, x),
+                    6 => (y, h - 1 - x),
+                    7 => (w - 1 - y, h - 1 - x),
+                    8 => (w - 1 - y, x),
+                    _ => (x, y),
+                };
+                let i = (sy * w + sx) * 4;
+                out.extend_from_slice(&self.bgra[i..i + 4]);
+            }
+        }
+        Pixels { w: nw as u32, h: nh as u32, bgra: out }
+    }
+    /// Whether a good part of it is empty, as around a person cut out of a photo.
+    pub fn cut_out(&self) -> bool {
+        self.bgra.as_chunks::<4>().0.iter().filter(|p| p[3] < 128).count() * 10 > (self.w * self.h) as usize
+    }
     pub fn rgba(&self) -> Vec<u8> {
         self.bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect()
     }
@@ -99,6 +126,24 @@ fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<
 }
 /// Decode a picture file, scaled down so that its longer side is at most `max` (0: as it is).
 pub fn load(path: &str, max: u32) -> Result<Pixels> {
+    read(path, max).map(|p| p.0)
+}
+/// The same for a photo, which may lie on its side and say so.
+pub fn load_photo(path: &str, max: u32) -> Result<Pixels> {
+    read(path, max).map(|(p, o)| if o > 1 { p.turned(o) } else { p })
+}
+fn orientation(d: &IWICBitmapDecoder, fr: &IWICBitmapFrameDecode) -> Option<u16> {
+    unsafe {
+        // What reads these has turned them already.
+        if d.GetContainerFormat().ok()? == GUID_ContainerFormatHeif {
+            return None;
+        }
+        let mut v = Default::default();
+        fr.GetMetadataQueryReader().ok()?.GetMetadataByName(w!("System.Photo.Orientation"), &mut v).ok()?;
+        u16::try_from(&v).ok()
+    }
+}
+fn read(path: &str, max: u32) -> Result<(Pixels, u16)> {
     unsafe {
         let f = wic()?;
         let d = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
@@ -113,7 +158,8 @@ pub fn load(path: &str, max: u32) -> Result<Pixels> {
             }
         }
         let (_, fr) = best.ok_or(Error::from(E_FAIL))?;
-        copy_out(&f, &fr.cast()?, max)
+        let o = orientation(&d, &fr).unwrap_or(1);
+        Ok((copy_out(&f, &fr.cast()?, max)?, o))
     }
 }
 pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
@@ -233,6 +279,21 @@ pub fn trim(p: Pixels) -> Pixels {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_photo_is_turned_as_its_camera_says() {
+        // 1 2 3
+        // 4 5 6
+        let p = Pixels { w: 3, h: 2, bgra: (1..=6).flat_map(|v| [v; 4]).collect() };
+        let see = |o| { let t = p.turned(o); (t.w, t.bgra.as_chunks::<4>().0.iter().map(|q| q[0]).collect::<Vec<u8>>()) };
+        assert_eq!(see(1), (3, vec![1, 2, 3, 4, 5, 6]));
+        assert_eq!(see(2), (3, vec![3, 2, 1, 6, 5, 4]));
+        assert_eq!(see(3), (3, vec![6, 5, 4, 3, 2, 1]));
+        assert_eq!(see(4), (3, vec![4, 5, 6, 1, 2, 3]));
+        assert_eq!(see(5), (2, vec![1, 4, 2, 5, 3, 6]));
+        assert_eq!(see(6), (2, vec![4, 1, 5, 2, 6, 3]));
+        assert_eq!(see(7), (2, vec![6, 3, 5, 2, 4, 1]));
+        assert_eq!(see(8), (2, vec![3, 6, 2, 5, 1, 4]));
+    }
     #[test]
     fn trimming_keeps_the_drawing() {
         let mut p = Pixels { w: 32, h: 32, bgra: vec![0; 32 * 32 * 4] };

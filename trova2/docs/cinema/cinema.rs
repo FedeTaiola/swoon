@@ -152,7 +152,6 @@ impl Film {
             }
         }
         self.cards();
-        self.st.comp.vicino = self.st.comp.carta.is_some() && matches!(self.hover, Some((Slot::Sheet, _)));
         if self.st.comp.mostra.is_some_and(|t| t.elapsed().as_millis() < 2600) {
             self.dirty |= topic::PILL;
         }
@@ -306,6 +305,13 @@ impl Film {
             "start" => What::Start,
             "clips" => What::Clips,
             "assist" => What::Assist(Assist::Rest),
+            "note" => What::Assist(Assist::Note),
+            "next" => What::Assist(Assist::Next),
+            "timer" => What::Assist(Assist::Timer),
+            "level" => What::Assist(Assist::Volume),
+            "punto" => What::Assist(Assist::Punto),
+            "shot" => What::Shot,
+            w if w.starts_with("welcome") => What::Welcome(w[7..].parse().unwrap()),
             _ => panic!("{name}?"),
         }
     }
@@ -334,6 +340,7 @@ impl Film {
                     if what == What::Start {
                         self.st.field = Some(Field::Search);
                     }
+                    self.st.reading = self.st.toast.as_ref().map(|t| t.note.clone());
                     let i = panel_owner(&what).unwrap_or(Island::Apps);
                     let from = self.o.island(i).unwrap();
                     self.shown.panel = Some(Panel { what, monitor: self.o.m.id, from });
@@ -351,11 +358,22 @@ impl Film {
                 // comp chiedi_piove_domani?   as in `--render`; alone: enough of it
                 "comp" => {
                     let c = &mut self.st.comp;
-                    (c.carta, c.domanda) = (None, None);
+                    (c.carta, c.domanda, c.voce, self.st.field) = (None, None, None, None);
+                    if w.len() < 2 {
+                        c.filo.clear();
+                        c.aperta = None;
+                    }
                     if let Some(n) = w.get(1) {
                         crate::compagno::finta(&mut self.st, &n.replace('_', " ")).unwrap();
                         self.st.comp.mostra = Some(Instant::now());
                     }
+                    self.dirty |= topic::PILL;
+                }
+                // voce attesa   what is heard, as in `--render`; `voce scrivi`: the keyboard
+                "voce" => {
+                    let c = &mut self.st.comp;
+                    (c.carta, c.domanda, c.aperta) = (None, None, None);
+                    crate::voce::finta(&mut self.st, w[1]).unwrap();
                     self.dirty |= topic::PILL;
                 }
                 "light" => {
@@ -438,8 +456,8 @@ impl Film {
                     let d = crate::render::demo(true, None, None);
                     (self.st.track, self.st.events, self.st.own, self.st.code) = (d.track, d.events, d.own, d.code);
                     (self.st.toast, self.st.timer, self.st.agents, self.st.disk, self.st.volume_until) = (None, None, None, None, None); self.st.in_use = Default::default();
+                    (self.st.comp, self.st.shot) = (Default::default(), None);
                     crate::render::pick(&mut self.st, w[1]);
-                    self.st.cfg.bar.live = matches!(w[1], "pill-music");
                     self.dirty = topic::ALL;
                 }
                 "weeks" => {
@@ -452,6 +470,21 @@ impl Film {
                     self.st.all_apps = true;
                     self.dirty |= topic::ALL;
                 }
+                // The cards of Start to choose from, or back.
+                "galleria" => {
+                    self.st.vetrina = w.get(1).is_none().then_some(1);
+                    self.dirty |= topic::VIEW;
+                }
+                // Ways to complete it, in the welcome; and how far what was chosen has come.
+                "pacchetto" => {
+                    self.st.vuole = [w[1] != "0", w[1] == "2"];
+                    self.dirty |= topic::VIEW;
+                }
+                "arriva" => {
+                    let v: f32 = w[1].parse().unwrap();
+                    self.st.aggiunte = [(v * 3.0).min(1.0), v].map(crate::aggiunte::Arrivo::Scarica);
+                    self.dirty |= topic::VIEW;
+                }
                 "letter" => {
                     let all = crate::views::start::letters(&self.st);
                     let h = crate::views::start::LETTERS_H;
@@ -462,13 +495,13 @@ impl Film {
                     let to = crate::views::start::letter_y(&self.st, first) - 100.0;
                     self.o.with(&self.st, self.motion, Slot::Pop, |cx, s| {
                         s.page.jump(cx, &What::Start, to).unwrap();
-                        s.page.letters(cx, &What::Start).unwrap()
+                        s.page.letters(cx).unwrap()
                     });
                 }
                 "letters-end" => {
                     self.st.az.y = None;
                     self.st.unfold.go("az", 0.0, self.motion.panel(), Instant::now());
-                    self.o.with(&self.st, self.motion, Slot::Pop, |cx, s| s.page.letters(cx, &What::Start).unwrap());
+                    self.o.with(&self.st, self.motion, Slot::Pop, |cx, s| s.page.letters(cx).unwrap());
                 }
                 "event" => {
                     let name = w[1].to_string();
@@ -492,6 +525,7 @@ impl Film {
                 "quiet" => {
                     (self.st.toast, self.st.code, self.st.timer, self.st.agents, self.st.disk, self.st.volume_until) = (None, None, None, None, None, None);
                     self.st.events = crate::render::demo(true, None, None).events;
+                    (self.st.comp, self.st.shot) = (Default::default(), None);
                     self.dirty = topic::ALL;
                 }
                 _ => panic!("{line}?"),
@@ -642,13 +676,13 @@ fn moods() -> Result<()> {
     };
     let gfx = Gfx::new()?;
     let c = &gfx.compositor;
-    let (n, side, k) = (6u32, 29.0f32, 12.0f32);
+    let (n, side, k) = (3u32, 29.0f32, 12.0f32);
     let px = (side * k) as u32;
     let root = c.CreateSpriteVisual()?;
     root.SetSize(Vector2 { X: (px * n) as f32, Y: px as f32 })?;
     let mut seas = vec![];
     for i in 0..n {
-        let sea = Sea::new(&gfx, side, side, k)?;
+        let sea = Sea::new(&gfx, side, side, k, Mood::Calm)?;
         sea.root.SetOffset(windows_numerics::Vector3 { X: (i * px) as f32, Y: 0.0, Z: 0.0 })?;
         root.Children()?.InsertAtTop(&sea.root)?;
         seas.push(sea);
@@ -669,7 +703,7 @@ fn moods() -> Result<()> {
     let mut out = p.stdin.take().unwrap();
     let mut pix = vec![];
     // Moves, at which moment: `None` is the pointer coming near, then going away.
-    let moods = [Mood::Calm, Mood::Music, Mood::Happy, Mood::Hello, Mood::Soon(9), Mood::No];
+    let moods = [Mood::Calm, Mood::Sole, Mood::Soon(9)];
     let (began, mut next, mut done) = (Instant::now(), Instant::now(), 0);
     while began.elapsed() < Duration::from_millis(6500) {
         unsafe {
@@ -679,9 +713,8 @@ fn moods() -> Result<()> {
             }
         }
         let ms = began.elapsed().as_millis();
-        let steps: [(u128, &dyn Fn(&mut Sea, Mood) -> Result<()>); 5] = [
+        let steps: [(u128, &dyn Fn(&mut Sea, Mood) -> Result<()>); 4] = [
             (600, &|s, m| if m == Mood::Calm { s.rise(true, true) } else { s.mood(m, true) }),
-            (2300, &|s, m| if m == Mood::Calm { s.dive() } else { Ok(()) }),
             (3600, &|s, m| if m == Mood::Calm { s.rise(false, true) } else { Ok(()) }),
             (4600, &|s, m| if m == Mood::Calm { Ok(()) } else { s.mood(Mood::Calm, true) }),
             (99999, &|_, _| Ok(())),

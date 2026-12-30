@@ -339,8 +339,11 @@ fn answers(q: &str) -> Vec<Hit> {
     }
     search::as_url(q).map(|u| hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940)).into_iter().collect()
 }
-fn commands() -> [(&'static str, char, Act); 12] {
+fn commands() -> [(&'static str, char, Act); 15] {
     [
+        (due("Aiuto", "Help"), g::HELP, Act::Open(What::Settings(Page::Help))),
+        (due("Cambia le card di Start", "Change the cards of Start"), g::APPS, Act::Vetrina(Some(0))),
+        (due("Nome e foto", "Name and photo"), g::PERSON, Act::Open(What::Settings(Page::You))),
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),

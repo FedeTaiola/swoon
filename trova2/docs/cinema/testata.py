@@ -10,8 +10,8 @@ C = Path(tempfile.gettempdir()) / 'swoon-cinema'; S = C / 'strati'
 FPS, L, W, H = 30, 9, 1440, 480
 def strati(exe):
     vol = [f'pill-volume:0.{30 + 3 * i}' for i in range(15)]
-    for nome, tema, ora in (('mattina', 'light', '9:12'), ('sera', 'dark', '19:47'), ('notte', 'dark', '23:05')):
-        subprocess.run([exe, '--render', 'layers', str(S / nome), tema, f'ora={ora}', 'it', 'scale=3', 'bar', 'pill-music', 'pill-toast', *vol], check=True, capture_output=True)
+    for nome, tema, ora in (('mattina', 'light', '9:12'), ('sera', 'dark', '18:12'), ('notte', 'dark', '23:05')):
+        subprocess.run([exe, '--render', 'layers', str(S / nome), tema, f'ora={ora}', 'it', 'scale=3', 'bar', 'pill-next', 'pill-toast', *vol], check=True, capture_output=True)
 class Muto(http.server.SimpleHTTPRequestHandler):
     def log_message(s, *a): pass
     def translate_path(s, p):

@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod acts;
+mod aggiunte;
 mod app;
 mod claude;
 mod clips;
 mod compagno;
+mod copia;
 mod drop;
 mod guard;
 mod icons;
@@ -23,6 +25,7 @@ mod surface;
 mod take;
 mod tide;
 mod ui;
+mod foto;
 mod unfold;
 mod uia;
 mod update;
@@ -98,7 +101,6 @@ fn main() {
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
-        smooth_platform::parole::OPZIONE => smooth_platform::parole::scrivi(std::path::Path::new(arg(1))),
         smooth_platform::detta::OPZIONE => smooth_platform::detta::servi(args.get(1).cloned()),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),

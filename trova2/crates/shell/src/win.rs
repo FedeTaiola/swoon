@@ -125,6 +125,8 @@ pub enum Cursor {
     Text,
     /// Over an edge that can be dragged up and down.
     Size,
+    /// Over what can be dragged anywhere.
+    Move,
 }
 impl Cursor {
     fn id(self) -> PCWSTR {
@@ -132,6 +134,7 @@ impl Cursor {
             Cursor::Arrow => IDC_ARROW,
             Cursor::Text => IDC_IBEAM,
             Cursor::Size => IDC_SIZENS,
+            Cursor::Move => IDC_SIZEALL,
         }
     }
 }

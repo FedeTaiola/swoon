@@ -1,9 +1,8 @@
 //! Everything the interface can show, and everything it can ask for.
-use smooth_compose::sea::Mood;
 use smooth_compose::Bitmap;
-use smooth_core::agents::{Agent, Phase};
+use smooth_core::agents::Agent;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island, Voice};
+use smooth_core::config::{AppsOn, Config, Island, Voice};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -58,7 +57,8 @@ pub enum Assist {
     Volume,
     Next,
     Note,
-    Disk,
+    /// Two things put together, see `views::puntini`.
+    Punto,
     Screen,
 }
 
@@ -113,6 +113,8 @@ pub enum Menu {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    /// Name and photo.
+    You,
     General,
     Look,
     Bar,
@@ -122,10 +124,11 @@ pub enum Page {
     Ai,
     Feeds,
     Privacy,
+    Help,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 10] = [Page::General, Page::Look, Page::Bar, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::You, Page::General, Page::Look, Page::Bar, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::Help, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -147,6 +150,8 @@ pub enum Field {
     WifiPassword,
     Town,
     Github,
+    Rinnovo,
+    Aiuto,
     Calendar,
     /// A file or address with limits.
     Limits,
@@ -155,8 +160,10 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
-    /// The search on YouTube.
-    Tube,
+    /// The search of a card of Start: 0 at the left, 1 at the right.
+    Carta(u8),
+    /// The address of one's own site, for Start.
+    Sito,
     /// What the companion is asked.
     Chiedi,
 }
@@ -171,6 +178,8 @@ pub enum Slide {
     Letters,
     Tint,
     IconSize,
+    /// How large the photo in Start is.
+    Photo,
     /// The size of a card of the left panel.
     Card(smooth_core::config::Card),
 }
@@ -196,8 +205,9 @@ pub enum Claude {
 }
 
 /// What happens when something is clicked.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub enum Act {
+    #[default]
     None,
     /// The size of a card of the left panel.
     Size(smooth_core::config::Card, smooth_core::config::Span),
@@ -255,16 +265,11 @@ pub enum Act {
     TodoDelete(usize),
     NoteOpen(u32),
     /// Show a thread of T3 Code.
-    Agent(String),
     NoteDismiss(u32),
     /// Hear no more of the program that sent this one.
-    Hush(String),
     Voice(String, Voice),
     NotesClear,
     CopyCode,
-    /// Why the pill said this one, or no more of it.
-    Why(usize),
-    Quiet(usize),
     /// No more of this proposal of the companion today.
     NotNow(String),
     Comp(crate::compagno::Cosa),
@@ -283,6 +288,34 @@ pub enum Act {
     Order(usize),
     System,
     AllApps,
+    /// Choose the card for this place of Start, or be done with it.
+    Vetrina(Option<u8>),
+    /// Ask GitHub now; go back to the version before.
+    LookForUpdate,
+    GoBack,
+    /// In the welcome: which additions are wanted.
+    Pacchetto([bool; 2]),
+    Spiega,
+    ViaVoce,
+    /// Save a copy of the settings, take one back, start over, undo that.
+    Copia,
+    Riprendi,
+    DaCapo,
+    ComEra,
+    /// The next colour; of others or mine; away with it; one place up.
+    Tinta(u64),
+    DiAltri(u64, bool),
+    ViaCalendario(u64),
+    Prendi(u64),
+    BastaCosi,
+    /// Bring in what is wanted; everything was chosen.
+    Comincia,
+    Aggiungi(crate::aggiunte::Cosa),
+    Scheda(smooth_core::config::Scheda),
+    /// No longer one of my sites.
+    Sito(usize),
+    /// Open the page of an assistant, with this question.
+    Chiedi(smooth_core::config::Chi, String),
     /// Take the window that saves or opens something to this place.
     Goto(String),
     Terminal(String),
@@ -290,6 +323,7 @@ pub enum Act {
     Field(Field),
     Submit(Field),
     Slide(Slide),
+    Photo(crate::foto::Fai),
     Result(usize),
     Session(Session),
     Wifi(bool),
@@ -412,40 +446,15 @@ pub struct Toast {
     pub to: To,
     /// It tells that something did not work.
     pub failed: bool,
-    /// Until then the mark greets, then it makes room for who has written.
-    pub hello: Option<Instant>,
-}
-impl Toast {
-    /// How the mark feels about it, while it stands there.
-    pub fn mood(&self) -> Option<Mood> {
-        match self.hello {
-            _ if self.failed => Some(Mood::No),
-            Some(t) if t > Instant::now() => Some(Mood::Hello),
-            _ => None,
-        }
-    }
 }
 /// The time without a break after another look: five minutes away, or a computer that slept, end it.
 pub fn streak(so_far: i64, since_last: i64, idle: i64) -> i64 {
     if idle >= 300 || since_last > 300 { 0 } else { so_far + since_last.max(0) }
 }
-/// Something the pill has said, to look up why.
-#[derive(Clone)]
-pub struct Told {
-    pub id: String,
-    pub glyph: char,
-    pub title: String,
-    pub at: i64,
-    pub why: String,
-    /// How not to hear it again.
-    pub stop: Option<(String, Act)>,
-}
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
     /// Whoever sent it.
     Sender,
-    /// A thread of T3 Code.
-    Thread(String),
     /// What is left of an AI account.
     Limits,
     Update,
@@ -459,6 +468,10 @@ pub struct Update {
     pub stage: Stage,
     /// When GitHub answered last, in local time.
     pub looked: Option<i64>,
+    /// One that is not offered: it did not start here, or somebody went back from it.
+    pub refused: Option<Version>,
+    /// The version there is to go back to.
+    pub before: Option<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Stage {
@@ -500,22 +513,15 @@ pub struct Shot {
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
-    /// Agents that wait or work, when there is nothing else to tell.
-    Agents,
     Volume,
     Toast,
     Shot,
     Code,
     Timer,
-    Media,
     /// When it starts, and its title.
     Next(i64, String),
-    /// The companion has put two things together, see `idea::Idea::forte`.
+    /// The companion has put two things together.
     Punto,
-    /// Something is being recorded.
-    Ciak,
-    /// The disk of Windows is nearly full.
-    Disk,
     Idle,
 }
 
@@ -610,9 +616,6 @@ pub struct State {
     pub reading: Option<os::notify::Note>,
     /// What is free on the disk of Windows, and all of it.
     pub disk: Option<(u64, u64)>,
-    /// The last things the pill has said, newest first, and the one whose reason is on show. Only in memory.
-    pub told: Vec<Told>,
-    pub why: Option<usize>,
     /// Which of the greetings it is; it goes on with every opening.
     pub hello: usize,
     pub comp: crate::compagno::Compagno,
@@ -660,11 +663,30 @@ pub struct State {
     pub linked: bool,
     pub events_read: bool,
     pub photo: Option<Rc<Bitmap>>,
+    /// There is none, and that is not only because it has not been read yet.
+    pub no_photo: bool,
+    pub photo_moves: crate::foto::Mossa,
     pub claude: Option<crate::claude::Use>,
     pub claude_there: bool,
     pub asking_claude: bool,
     /// Start shows all apps instead of its first page.
     pub all_apps: bool,
+    /// Which card of Start is being chosen.
+    pub vetrina: Option<u8>,
+    /// Everything and the voice: how far they are, and whether the welcome is to bring them in.
+    pub aggiunte: [crate::aggiunte::Arrivo; 2],
+    pub vuole: [bool; 2],
+    /// In the search: why not every file is found, in the place of the details.
+    pub spiega: bool,
+    /// What Windows does not allow, by `aiuto::PERMESSI`; Windows and the screens in a line each.
+    pub negati: Vec<usize>,
+    pub macchina: String,
+    /// The settings before they were reset, as long as this runs.
+    pub prima: Option<Box<Config>>,
+    /// In the order they count.
+    pub calendars: Vec<crate::personal::Calendario>,
+    /// The one that is being dragged in the settings, and how far it is from its row.
+    pub preso: Option<(u64, f32)>,
     pub finder: Finder,
     pub counts: [usize; 9],
     /// What is opened from Start and how often; what is clicked, as the first Trova counted it.
@@ -765,8 +787,6 @@ impl State {
             volume_until: None,
             reading: None,
             disk: None,
-            told: vec![],
-            why: None,
             hello: (now / 60) as usize,
             comp: Default::default(),
             tray: vec![],
@@ -798,10 +818,21 @@ impl State {
             linked: false,
             events_read: false,
             photo: None,
+            no_photo: false,
+            photo_moves: Default::default(),
             claude: None,
             claude_there: false,
             asking_claude: false,
             all_apps: false,
+            vetrina: None,
+            aggiunte: Default::default(),
+            vuole: [true, false],
+            spiega: false,
+            negati: vec![],
+            macchina: String::new(),
+            prima: None,
+            calendars: vec![],
+            preso: None,
             finder: Default::default(),
             counts: [0; 9],
             habits: Default::default(),
@@ -829,6 +860,10 @@ impl State {
     /// What to call the user: as chosen in the settings, or as the first Trova knew them, or as Windows does.
     pub fn name(&self) -> &str {
         [self.cfg.general.name.as_str(), &self.who.name, self.user.split(' ').next().unwrap_or("")].into_iter().find(|n| !n.is_empty()).unwrap_or("")
+    }
+    /// Any day Claude was paid.
+    pub fn renewal(&self) -> Option<Date> {
+        Some(self.cfg.ai.renews).filter(|d| *d > 0).map(|d| Date::new(2026, 1, d)).or(self.who.renewal)
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
@@ -934,24 +969,12 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
-        } else if self.comp.ciak.is_some() {
-            Pill::Ciak
         } else if self.timer.is_some() {
             Pill::Timer
         } else if let Some((start, title)) = self.next_event().filter(|_| self.cfg.alerts.events) {
             Pill::Next(start, title.into())
-        } else if self.comp.forte.is_some() {
+        } else if self.comp.forte.is_some() && self.comp.fino.is_some_and(|t| t > now) {
             Pill::Punto
-        } else if self.disk_news() {
-            Pill::Disk
-        } else if !self.cfg.bar.live {
-            Pill::Idle
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
-            Pill::Media
-        } else if !self.busy_agents().is_empty() {
-            Pill::Agents
-        } else if self.track.is_some() {
-            Pill::Media
         } else {
             Pill::Idle
         }
@@ -960,27 +983,13 @@ impl State {
     pub fn disk_full(&self) -> bool {
         self.disk.is_some_and(|(free, total)| free < total / 10)
     }
-    /// It is, and nobody was told this week.
-    pub fn disk_news(&self) -> bool {
-        self.disk_full() && self.cfg.alerts.disk_seen.is_none_or(|d| d.add(7) <= self.today())
-    }
     /// The timer goes on beside whatever else the pill has to say.
     pub fn second_timer(&self) -> Option<&Timer> {
-        self.timer.as_ref().filter(|_| matches!(self.pill(), Pill::Toast | Pill::Shot | Pill::Code | Pill::Ciak))
+        self.timer.as_ref().filter(|_| matches!(self.pill(), Pill::Toast | Pill::Shot | Pill::Code))
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.name.starts_with("T3 Code"))
-    }
-    /// The agents that wait for the user, or else those at work, if that is of interest.
-    pub fn busy_agents(&self) -> Vec<&Agent> {
-        let all = || self.agents.iter().flatten();
-        let waiting: Vec<_> = all().filter(|a| a.phase.waits()).collect();
-        if waiting.is_empty() && self.cfg.alerts.agents == Agents::All {
-            all().filter(|a| a.phase == Phase::Working).collect()
-        } else {
-            waiting
-        }
     }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
@@ -991,7 +1000,8 @@ impl State {
         let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
         // Without a time they are kept at midnight.
         let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
-        events.chain(own).filter(|e| (self.now - 300..=self.now + 900).contains(&e.0)).min_by_key(|e| e.0)
+        let via = |t: i64| self.cfg.alerts.not_now.contains_key(&format!("{}{t}", crate::views::assist::PRESTO));
+        events.chain(own).filter(|e| (self.now - 300..=self.now + 900).contains(&e.0) && !via(e.0)).min_by_key(|e| e.0)
     }
     /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
     pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
@@ -1016,7 +1026,7 @@ pub mod tests {
     use super::*;
     pub fn toast(st: &mut State, title: &str) {
         let note = os::notify::Note { id: 1, app: "Mail".into(), aumid: "mail".into(), title: title.into(), body: title.into(), at: 0, face: None, link: None, insists: false };
-        st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender, failed: false, hello: None });
+        st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender, failed: false });
     }
     #[test]
     fn a_chosen_program_has_a_number_on_its_icon() {
@@ -1085,16 +1095,14 @@ pub mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let soon = Instant::now() + Duration::from_secs(60);
         assert_eq!(st.pill(), Pill::Idle);
-        st.disk = Some((5, 100));
-        assert_eq!(st.pill(), Pill::Disk);
-        st.cfg.alerts.disk_seen = Some(st.today().add(-6));
-        assert_eq!(st.pill(), Pill::Idle, "seen this week");
-        st.cfg.alerts.disk_seen = Some(st.today().add(-7));
-        assert_eq!(st.pill(), Pill::Disk);
-        st.cfg.alerts.disk_seen = None;
         st.now = Date::new(2026, 12, 24).at(600);
         st.own = vec![OwnEvent { title: "Dentist".into(), start: st.now + 600 }];
-        assert!(matches!(st.pill(), Pill::Next(..)));
+        st.comp.forte = Some(Default::default());
+        assert_eq!(st.pill(), Pill::Next(st.now + 600, "Dentist".into()));
+        st.cfg.alerts.not_now.insert(format!("soon{}", st.now + 600), st.today());
+        assert_eq!(st.pill(), Pill::Idle, "put off, and the other one has been said");
+        st.comp.fino = Some(soon);
+        assert_eq!(st.pill(), Pill::Punto);
         st.timer = Some(Timer { total: 60, ends: soon, paused: None, focus: false });
         assert!(st.pill() == Pill::Timer && st.second_timer().is_none(), "once is enough");
         st.code = Some(Code { digits: "482913".into(), from: String::new(), copied: false, until: soon });

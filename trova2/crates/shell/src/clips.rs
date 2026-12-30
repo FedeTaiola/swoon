@@ -78,8 +78,8 @@ impl App {
         let shot = c.picture.is_some_and(|p| p.shot);
         let day = self.st.today();
         self.st.comp.conta("copie", day);
-        if shot || matches!(c.kind, StashKind::Files(_)) {
-            self.st.comp.conta(if shot { "schermate" } else { "file copiati" }, day);
+        if shot {
+            self.st.comp.conta("schermate", day);
         }
         // Its editor copies after every stroke. Only the last version is worth keeping.
         let front = wins::foreground();
@@ -355,22 +355,13 @@ impl App {
         }
     }
 
-    /// Its time is up, unless somebody is busy with it.
-    /// A download is complete: the pill takes its turn to say so, with the file at hand.
+    /// A download is complete: in the list of copied things it is at hand, and can be dragged away.
     pub fn downloaded(&mut self, d: smooth_platform::downloads::Download) {
-        if !self.st.cfg.alerts.downloads || !self.st.cfg.alerts.in_pill || self.quiet() {
-            return;
-        }
-        // In the list of copied things it can also be dragged away.
-        if self.st.cfg.feeds.clipboard {
-            self.keep(StashKind::Files(vec![d.path.clone()]));
-        }
-        let name = std::path::Path::new(&d.path).file_name().unwrap_or_default().to_string_lossy().into_owned();
-        self.say(&name, &format!("{} · {}", crate::views::trova::due("Scaricato", "Downloaded"), crate::ui::bytes(d.bytes)));
-        if let Some(t) = &mut self.st.toast {
-            t.note.link = Some(d.path);
+        if self.st.cfg.alerts.downloads && self.st.cfg.feeds.clipboard {
+            self.keep(StashKind::Files(vec![d.path]));
         }
     }
+    /// Its time is up, unless somebody is busy with it.
     pub fn shot_expires(&mut self) {
         let now = Instant::now();
         let Some(s) = self.st.shot.filter(|s| s.until <= now) else { return };

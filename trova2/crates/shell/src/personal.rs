@@ -1,14 +1,30 @@
 //! What differs from person to person, kept out of the code: `%APPDATA%\Trova\personale.json`, and the
 //! addresses of the calendars, which are secrets. Both are the files the first Trova keeps.
 use serde_json::Value;
+use smooth_core::config::Aspetto;
 use smooth_core::date::Date;
 use smooth_core::finder::Habits;
 use smooth_core::ics::Event;
-use std::path::PathBuf;
+use smooth_platform::image::Pixels;
+use std::path::{Path, PathBuf};
 
 /// From here on: calendars of other people, last in a day.
 pub const OTHERS: i32 = 1000;
 const BLUE: u32 = 0x4285f4;
+/// Those a calendar can have, one after the other.
+pub const COLORS: [u32; 6] = [0x3f51b5, 0x33b679, 0xf4511e, 0x8e24aa, 0x039be5, 0xf6bf26];
+
+/// A calendar as the settings show it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Calendario {
+    pub name: String,
+    pub look: Aspetto,
+}
+/// What stands for an address. The settings are TOML, which knows no number above `i64::MAX`: with one in it the whole
+/// file could not be read any more.
+pub fn number(link: &str) -> u64 {
+    link.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) & i64::MAX as u64
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Look {
@@ -29,6 +45,27 @@ fn home() -> PathBuf {
 }
 pub fn photo() -> PathBuf {
     home().join("foto.png")
+}
+/// Keep this photo; the one before stays beside it as `foto-prima.png`, unless it is the same one turned.
+pub fn keep_photo(p: &Pixels, another: bool) -> bool {
+    keep_in(&home(), p, another)
+}
+/// Nothing is deleted: it only gets another name.
+pub fn forget_photo() -> bool {
+    forget_in(&home())
+}
+fn keep_in(dir: &Path, p: &Pixels, another: bool) -> bool {
+    let new = dir.join("foto-nuova.png");
+    let _ = std::fs::create_dir_all(dir);
+    if smooth_platform::image::save_png(&new, p).is_err() {
+        let _ = std::fs::remove_file(&new);
+        return false;
+    }
+    (!another || forget_in(dir)) && std::fs::rename(new, dir.join("foto.png")).is_ok()
+}
+fn forget_in(dir: &Path) -> bool {
+    let now = dir.join("foto.png");
+    !now.exists() || std::fs::rename(now, dir.join("foto-prima.png")).is_ok()
 }
 pub fn habits(file: &str) -> Habits {
     std::fs::read_to_string(home().join(file)).map(|t| Habits::read(&t)).unwrap_or_default()
@@ -81,16 +118,31 @@ impl Personal {
             None => (OTHERS - 1, BLUE),
         }
     }
-    /// The events of several calendars as one list. One that is in two of them counts once.
-    pub fn merge(&self, all: Vec<(String, Vec<Event>)>) -> Vec<Event> {
+    /// The events of several calendars as one list, and the calendars in the order they count. An event that is
+    /// in two of them counts once. What was chosen in the settings comes before what the file says.
+    pub fn merge(&self, chosen: &[Aspetto], all: Vec<(u64, String, Vec<Event>)>) -> (Vec<Event>, Vec<Calendario>) {
         let mut out: Vec<Event> = vec![];
-        for (name, events) in all {
-            let (rank, color) = self.of(&name);
-            out.extend(events.into_iter().map(|e| Event { rank, color, ..e }));
+        let mut who: Vec<(i32, Calendario)> = vec![];
+        for (n, (id, name, events)) in all.into_iter().enumerate() {
+            let (place, look) = match chosen.iter().position(|c| c.id == id) {
+                Some(i) => (i as i32, chosen[i].clone()),
+                None => {
+                    let (rank, color) = self.of(&name);
+                    // Whoever never wrote that file still tells them apart.
+                    let color = if self.calendars.is_empty() { COLORS[n % COLORS.len()] } else { color };
+                    let others = rank >= OTHERS;
+                    let unknown = rank == OTHERS - 1;
+                    (if unknown { OTHERS / 2 + n as i32 } else { rank }, Aspetto { id, color, others })
+                }
+            };
+            let rank = place % OTHERS + if look.others { OTHERS } else { 0 };
+            out.extend(events.into_iter().map(|e| Event { rank, color: look.color, ..e }));
+            who.push((place, Calendario { name, look }));
         }
+        who.sort_by_key(|w| w.0);
         out.sort_by(|a, b| (a.start, a.end, &a.title, a.rank).cmp(&(b.start, b.end, &b.title, b.rank)));
         out.dedup_by(|a, b| (a.start, a.end, &a.title) == (b.start, b.end, &b.title));
-        out
+        (out, who.into_iter().map(|w| w.1).collect())
     }
 }
 
@@ -101,6 +153,16 @@ fn links_file() -> PathBuf {
 pub fn links() -> Vec<String> {
     let text = std::fs::read(links_file()).ok().and_then(|b| smooth_platform::secret::open(&b)).and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
     text.lines().map(str::trim).filter(|l| secret_link(l).is_some()).map(Into::into).collect()
+}
+/// Take back the address with this number, if it is one of them.
+pub fn drop_link(id: u64) -> bool {
+    let mut v = links();
+    let n = v.len();
+    v.retain(|l| number(l) != id);
+    if v.is_empty() && n > 0 {
+        return forget_links();
+    }
+    n != v.len() && smooth_platform::secret::seal(v.join("\n").as_bytes()).is_some_and(|b| smooth_core::store::write_atomic(&links_file(), &b).is_ok())
 }
 /// Whether it could be kept. An unreadable file is not written over.
 pub fn add_link(link: &str) -> bool {
@@ -159,6 +221,33 @@ pub fn feast(d: Date) -> Option<&'static str> {
 mod tests {
     use super::*;
     #[test]
+    fn the_settings_can_be_read_again_whatever_the_calendar() {
+        use smooth_core::config::{Aspetto, Config};
+        let mut c = Config::default();
+        c.feeds.looks = (0..64).map(|i| Aspetto { id: number(&format!("https://example.com/{i}.ics")), ..Default::default() }).collect();
+        let f = std::env::temp_dir().join(format!("swoon-looks-{}.toml", std::process::id()));
+        c.save(&f).unwrap();
+        let again = Config::load(&f);
+        let _ = std::fs::remove_file(&f);
+        assert_eq!(again.feeds.looks, c.feeds.looks);
+    }
+    #[test]
+    fn a_new_photo_never_deletes_the_one_before() {
+        unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        let dir = std::env::temp_dir().join(format!("swoon-foto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = |v: u8| Pixels { w: 2, h: 1, bgra: vec![v, v, v, 255, 0, 0, 0, 255] };
+        let see = |f: &str| smooth_platform::image::load(&dir.join(f).to_string_lossy(), 0).ok().map(|p| p.bgra[0]);
+        assert!(keep_in(&dir, &p(10), true) && keep_in(&dir, &p(20), true));
+        assert_eq!((see("foto.png"), see("foto-prima.png")), (Some(20), Some(10)));
+        // Turned it is still the same one.
+        assert!(keep_in(&dir, &p(30), false));
+        assert_eq!((see("foto.png"), see("foto-prima.png")), (Some(30), Some(10)));
+        assert!(forget_in(&dir) && forget_in(&dir));
+        assert_eq!((see("foto.png"), see("foto-prima.png")), (None, Some(30)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
     fn easter_moves() {
         assert_eq!(feast(Date::new(2026, 4, 5)), Some("Pasqua"));
         assert_eq!(feast(Date::new(2027, 3, 29)), Some("Pasquetta"));
@@ -168,8 +257,15 @@ mod tests {
     fn mine_come_first_and_twins_count_once() {
         let p = read(r##"{"nome":"A","calendari":[{"cerca":"casa|home","colore":"#ff0000"},{"cerca":"anna","colore":"#00ff00","altri":true}]}"##);
         let e = Event { title: "x".into(), start: 5, end: 6, ..Default::default() };
-        let v = p.merge(vec![("Anna".into(), vec![e.clone()]), ("Casa mia".into(), vec![e])]);
+        let all = vec![(1, "Anna".to_string(), vec![e.clone()]), (2, "Casa mia".to_string(), vec![e])];
+        let (v, who) = p.merge(&[], all.clone());
         assert_eq!((v.len(), v[0].color, v[0].rank), (1, 0xff0000, 0));
+        assert_eq!(who.iter().map(|w| w.look.id).collect::<Vec<_>>(), [2, 1]);
+        // What is chosen in the settings wins, in its order.
+        let (v, who) = p.merge(&[Aspetto { id: 1, color: 7, others: false }, Aspetto { id: 2, color: 8, others: true }], all.clone());
+        assert_eq!((v[0].color, v[0].rank, who[0].look.id), (7, 0, 1));
+        let (_, who) = Personal::default().merge(&[], all);
+        assert!(who[0].look.color != who[1].look.color && !who[0].look.others);
     }
     #[test]
     fn only_secret_addresses_of_google_count() {

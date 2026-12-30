@@ -1,5 +1,4 @@
 //! What the agents of T3 Code are doing, worked out from its own records.
-use crate::config::Agents;
 use serde_json::Value;
 
 /// One thread the way T3 Code keeps it. What does not apply is empty.
@@ -37,13 +36,6 @@ impl Phase {
     /// Nothing happens until the user does something.
     pub fn waits(self) -> bool {
         matches!(self, Phase::Question | Phase::Approval)
-    }
-    pub fn wanted(self, by: Agents) -> bool {
-        match by {
-            Agents::Off => false,
-            Agents::Needed => self.waits() || self == Phase::Failed,
-            Agents::All => self.waits() || matches!(self, Phase::Failed | Phase::Done),
-        }
     }
 }
 
@@ -104,21 +96,6 @@ pub fn agents(rows: &[Row]) -> Vec<Agent> {
     out
 }
 
-/// What the user may want to hear about since the last look. A thread seen for the first time is no news:
-/// it has only been renamed or opened again.
-pub fn news<'a>(was: &[Agent], now: &'a [Agent]) -> Vec<&'a Agent> {
-    now.iter()
-        .filter(|a| {
-            let before = was.iter().find(|b| b.id == a.id);
-            match a.phase {
-                Phase::Idle | Phase::Working => false,
-                Phase::Question | Phase::Approval => before.is_none_or(|b| b.phase != a.phase),
-                Phase::Done | Phase::Failed => before.is_some_and(|b| b.run != a.run || b.phase == Phase::Working || b.phase.waits()),
-            }
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,19 +132,5 @@ mod tests {
         assert_eq!((v.len(), v[0].phase, v[0].title.as_str()), (1, Phase::Approval, "a"));
         // One that goes in circles.
         assert!(agents(&[Row { parent: "c".into(), ..row("b", "running") }, asks]).is_empty());
-    }
-    #[test]
-    fn only_changes_are_news() {
-        let v = |s: &str, run: &str| agents(&[Row { run: run.into(), ..row("a", s) }]);
-        let phases = |was: &[Agent], now: &[Agent]| news(was, now).iter().map(|a| a.phase).collect::<Vec<_>>();
-        assert_eq!(phases(&v("running", "1"), &v("completed", "1")), [Phase::Done]);
-        assert_eq!(phases(&v("completed", "1"), &v("completed", "2")), [Phase::Done], "it was over before the next look");
-        assert_eq!(phases(&v("completed", "1"), &v("completed", "1")), []);
-        assert_eq!(phases(&[], &v("completed", "1")), []);
-        assert_eq!(phases(&v("running", "1"), &v("interrupted", "1")), []);
-        let asks = agents(&[Row { request: "user_input".into(), ..row("a", "running") }]);
-        assert_eq!(phases(&v("running", "1"), &asks), [Phase::Question]);
-        assert_eq!(phases(&asks, &asks), []);
-        assert!(!Phase::Done.wanted(Agents::Needed) && Phase::Done.wanted(Agents::All) && !Phase::Question.wanted(Agents::Off));
     }
 }

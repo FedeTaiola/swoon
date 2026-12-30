@@ -31,6 +31,27 @@ pub const MATTINA: (Color, Color) = (rgb(0x5ab4f7), rgb(0x0a5fc0));
 pub const POMERIGGIO: (Color, Color) = (CELESTE, rgb(0x0a4c9e));
 pub const SERA: (Color, Color) = (rgb(0x3a6cc8), rgb(0x152a63));
 
+// Il companion (disegno approvato da Fede il 30/12/2026).
+/// Il cielo del cerchio: di notte, quando non c'è niente, e col sole.
+pub const RIPOSO: Color = rgb(0x101b45);
+pub const SVEGLIO: Color = rgb(0x2f5fc0);
+/// Ieri sera: cielo, luna, stelle e schiuma. Il mare è il blu di `NOTTE`.
+pub const IERI: (Color, Color) = (rgb(0x0d1738), rgb(0x0a1330));
+pub const LUNA: Color = rgb(0xe2efff);
+pub const STELLE: Color = rgb(0xcfe2ff);
+pub const SCHIUMA_NOTTE: Color = rgb(0x8fb4ea);
+/// Novità: il cielo di giorno.
+pub const NOVITA: (Color, Color) = (rgb(0x8fd0ff), rgb(0x4cb0f7));
+/// Lo sapevi: la schiuma del mare `ARANCIO`, sotto il cielo `SERA`.
+pub const SCHIUMA_SERA: Color = rgb(0xfff0dc);
+/// La conversazione, su un mare `BLU`: tasti, domande di prima, parole nella bolla bianca, righe piccole.
+pub const FONDALE: Color = rgb(0x123a75);
+pub const PRIMA: Color = rgb(0x0b57a0);
+pub const PAROLE: Color = rgb(0x0a3d78);
+pub const CHIARO: Color = rgb(0xd9edff);
+/// La bolla di chi ti scrive.
+pub const BOLLA: Color = rgb(0x414a63);
+
 #[cfg(test)]
 mod tests {
     use super::*;
