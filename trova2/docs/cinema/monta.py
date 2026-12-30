@@ -108,11 +108,13 @@ def giornata():
 def umori():
     w = 348
     m = tondo(240, 240, 120)
+    # Il bordo: sul fondo bianco di GitHub l'onda bianca sparirebbe.
+    orlo = Image.new('L', (960, 960)); ImageDraw.Draw(orlo).ellipse((0, 0, 959, 959), outline=255, width=12); orlo = orlo.resize((240, 240), Image.LANCZOS)
     fr = list(leggi('umori', w * 3, w))
     for i, n in enumerate(('calmo', 'novita', 'tra-poco')):
         def g():
             for f in fr:
-                im = f.resize((240, 240), Image.LANCZOS, (i * w + 1, 1, (i + 1) * w - 1, w - 1)).convert('RGBA'); im.putalpha(m); yield im
+                im = f.resize((240, 240), Image.LANCZOS, (i * w + 1, 1, (i + 1) * w - 1, w - 1)).convert('RGB'); im.paste((143, 170, 205), (0, 0), orlo); im = im.convert('RGBA'); im.putalpha(m); yield im
         salva(g(), f'companion-{n}.webp', q=82, ferma=80)
 if __name__ == '__main__':
     for n in sys.argv[1:] or ['companion', 'risposte', 'pannello', 'cerca', 'giornata', 'umori']: globals()[n]()
